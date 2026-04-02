@@ -1,0 +1,82 @@
+---
+title: 'Benchmarks'
+description: 'ByteTrack results on the MOT17 and MOT20 challenge test sets.'
+keywords: ['benchmarks', 'MOT17', 'MOT20', 'MOTA', 'IDF1', 'HOTA', 'tracking performance']
+---
+
+ByteTrack was evaluated on the official MOT Challenge test sets. Results were reported in the ECCV 2022 paper.
+
+<Note>
+These are test-set results submitted to the [MOTChallenge](https://motchallenge.net/) evaluation server. They are not reproducible by running evaluation locally on the training split.
+</Note>
+
+## MOT17
+
+MOT17 is a standard pedestrian tracking benchmark with 7 test sequences captured in diverse environments and camera conditions. Each sequence is provided with three different detectors (DPM, FRCNN, SDP); ByteTrack uses the SDP detector.
+
+| Metric | Value |
+|---|---|
+| MOTA | 80.3 |
+| IDF1 | 77.3 |
+| HOTA | 63.1 |
+| MT | 53.2% |
+| ML | 14.5% |
+| FP | 25,491 |
+| FN | 83,721 |
+| IDs | 2,196 |
+| FPS | 29.6 |
+
+ByteTrack achieves **80.3 MOTA** on MOT17 at **29.6 FPS** on a single V100 GPU.
+
+## MOT20
+
+MOT20 contains 4 test sequences with extremely dense crowds (up to 245 pedestrians per frame), making it significantly harder than MOT17. ByteTrack uses a larger input resolution for MOT20 to handle fine-grained detections.
+
+| Metric | Value |
+|---|---|
+| MOTA | 77.8 |
+| IDF1 | 75.2 |
+| HOTA | 61.3 |
+| MT | 69.2% |
+| ML | 9.5% |
+| FP | 26,249 |
+| FN | 87,594 |
+| IDs | 1,223 |
+| FPS | 13.7 |
+
+The lower FPS on MOT20 reflects the higher input resolution required for dense scenes. The `--mot20` flag disables score fusing in the association stage, which improves accuracy on crowded sequences.
+
+## Metric definitions
+
+<AccordionGroup>
+  <Accordion title="MOTA — Multi-Object Tracking Accuracy">
+    The primary MOT metric. Combines false positives, false negatives, and identity switches into a single score:
+
+    ```
+    MOTA = 1 - (FP + FN + IDs) / GT
+    ```
+
+    Higher is better. A value above 80% is considered state-of-the-art on MOT17.
+  </Accordion>
+  <Accordion title="IDF1 — ID F1 Score">
+    Measures identity-preserving tracking accuracy. The ratio of correctly identified detections to the mean of ground-truth and computed detections. Higher is better.
+  </Accordion>
+  <Accordion title="HOTA — Higher Order Tracking Accuracy">
+    A more balanced metric that jointly evaluates detection accuracy and association accuracy at multiple thresholds. Less sensitive to the FP/FN trade-off than MOTA.
+  </Accordion>
+  <Accordion title="MT and ML — Mostly Tracked / Mostly Lost">
+    - **MT**: Percentage of ground-truth trajectories tracked for more than 80% of their lifespan.
+    - **ML**: Percentage of ground-truth trajectories tracked for less than 20% of their lifespan.
+
+    Higher MT and lower ML indicate the tracker maintains long, consistent identities.
+  </Accordion>
+  <Accordion title="FP, FN, IDs — Error counts">
+    - **FP**: False positives — detections with no matching ground-truth object.
+    - **FN**: False negatives — ground-truth objects with no matching detection.
+    - **IDs**: Identity switches — the number of times a tracked object's ID changes.
+  </Accordion>
+</AccordionGroup>
+
+## Reference
+
+> Zhang, Y., Sun, P., Jiang, Y., Yu, D., Weng, F., Yuan, Z., Luo, P., Liu, W., & Wang, X. (2022). **ByteTrack: Multi-Object Tracking by Associating Every Detection Box.** *Proceedings of the European Conference on Computer Vision (ECCV 2022).* [arXiv:2110.06864](https://arxiv.org/abs/2110.06864)

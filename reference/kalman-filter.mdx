@@ -1,0 +1,206 @@
+---
+title: 'KalmanFilter'
+description: 'API reference for the KalmanFilter class used to predict and update track positions.'
+keywords: ['kalman filter', 'state estimation', 'bounding box prediction', 'constant velocity']
+---
+
+`KalmanFilter` implements a linear Kalman filter for tracking bounding boxes in image space. It predicts object positions between frames and corrects those predictions when a new detection is available.
+
+```python
+from yolox.tracker.kalman_filter import KalmanFilter
+```
+
+## State space
+
+The filter maintains an 8-dimensional state vector per track:
+
+```
+[x, y, a, h, vx, vy, va, vh]
+```
+
+| Component | Description |
+|---|---|
+| `x` | Bounding box center x coordinate |
+| `y` | Bounding box center y coordinate |
+| `a` | Aspect ratio (`width / height`) |
+| `h` | Bounding box height |
+| `vx` | Velocity in x |
+| `vy` | Velocity in y |
+| `va` | Rate of change of aspect ratio |
+| `vh` | Rate of change of height |
+
+The motion model is **constant velocity**: position evolves as `pos += vel` each step. The observation (measurement) is the 4-dimensional position subvector `[x, y, a, h]`.
+
+Uncertainty weights are set relative to the bounding box height:
+- Position std weight: `1/20`
+- Velocity std weight: `1/160`
+
+## Constructor
+
+```python
+KalmanFilter()
+```
+
+No parameters. Initializes the transition matrix (identity with velocity coupling), the observation matrix, and the uncertainty weight constants.
+
+## Methods
+
+### initiate
+
+```python
+initiate(measurement) -> (mean, covariance)
+```
+
+Create a new track state from a single bounding box measurement. Velocities are initialized to zero.
+
+<ParamField path="measurement" type="ndarray" required>
+  4-dimensional array `[x, y, a, h]` in the `xyah` bounding box format (center position, aspect ratio, height).
+</ParamField>
+
+Returns a tuple:
+
+<ResponseField name="mean" type="ndarray">
+  8-dimensional mean vector. The first 4 elements are copied from the measurement; the last 4 (velocities) are set to zero.
+</ResponseField>
+
+<ResponseField name="covariance" type="ndarray">
+  8×8 diagonal covariance matrix. Initial uncertainty is proportional to bounding box height for position terms, and 10× higher for velocity terms.
+</ResponseField>
+
+### predict
+
+```python
+predict(mean, covariance) -> (mean, covariance)
+```
+
+Advance the state estimate by one time step using the motion model. This is the Kalman filter *prediction* step.
+
+<ParamField path="mean" type="ndarray" required>
+  8-dimensional mean vector from the previous time step.
+</ParamField>
+
+<ParamField path="covariance" type="ndarray" required>
+  8×8 covariance matrix from the previous time step.
+</ParamField>
+
+Returns the predicted `(mean, covariance)` after applying the transition model and adding process noise.
+
+### multi_predict
+
+```python
+multi_predict(mean, covariance) -> (mean, covariance)
+```
+
+Vectorized version of `predict` for multiple tracks simultaneously. More efficient than calling `predict` in a loop.
+
+<ParamField path="mean" type="ndarray" required>
+  `(N, 8)` array of mean vectors for N tracks.
+</ParamField>
+
+<ParamField path="covariance" type="ndarray" required>
+  `(N, 8, 8)` array of covariance matrices for N tracks.
+</ParamField>
+
+Returns `(mean, covariance)` with the same shapes, updated in-place on each track via `STrack.multi_predict`.
+
+### update
+
+```python
+update(mean, covariance, measurement) -> (mean, covariance)
+```
+
+Correct the predicted state with a new detection measurement. This is the Kalman filter *update* (correction) step.
+
+<ParamField path="mean" type="ndarray" required>
+  8-dimensional predicted mean vector (output of `predict`).
+</ParamField>
+
+<ParamField path="covariance" type="ndarray" required>
+  8×8 predicted covariance matrix (output of `predict`).
+</ParamField>
+
+<ParamField path="measurement" type="ndarray" required>
+  4-dimensional observation vector `[x, y, a, h]` from the matched detection.
+</ParamField>
+
+Returns the corrected `(mean, covariance)`. The Kalman gain is computed via Cholesky decomposition of the projected covariance for numerical stability.
+
+### project
+
+```python
+project(mean, covariance) -> (mean, covariance)
+```
+
+Project the state distribution into measurement space (`[x, y, a, h]`). Used internally by `update` and `gating_distance`. Adds observation noise to the projected covariance.
+
+<ParamField path="mean" type="ndarray" required>
+  8-dimensional state mean vector.
+</ParamField>
+
+<ParamField path="covariance" type="ndarray" required>
+  8×8 state covariance matrix.
+</ParamField>
+
+### gating_distance
+
+```python
+gating_distance(mean, covariance, measurements, only_position=False, metric='maha') -> ndarray
+```
+
+Compute the distance between a track's state distribution and a set of measurements. Used to gate implausible associations before assignment.
+
+<ParamField path="mean" type="ndarray" required>
+  8-dimensional state mean vector.
+</ParamField>
+
+<ParamField path="covariance" type="ndarray" required>
+  8×8 state covariance matrix.
+</ParamField>
+
+<ParamField path="measurements" type="ndarray" required>
+  `(N, 4)` array of N candidate measurement vectors in `xyah` format.
+</ParamField>
+
+<ParamField path="only_position" type="boolean" default="false">
+  If `True`, compute distance using only `(x, y)` components (2 degrees of freedom). If `False`, use all 4 components.
+</ParamField>
+
+<ParamField path="metric" type="string" default="maha">
+  Distance metric. `'maha'` computes the squared Mahalanobis distance. `'gaussian'` computes the squared Euclidean distance.
+</ParamField>
+
+Returns an array of length N with the distance from the track to each measurement. Compare against `chi2inv95` thresholds (provided in `kalman_filter.chi2inv95`) to gate infeasible assignments.
+
+## Gating thresholds
+
+The module exports a `chi2inv95` dictionary with the 95th percentile of the chi-square distribution for 1–9 degrees of freedom. Use these as gating thresholds with `gating_distance`:
+
+```python
+from yolox.tracker.kalman_filter import chi2inv95
+
+# 4 degrees of freedom (full xyah measurement)
+threshold = chi2inv95[4]  # 9.4877
+
+# 2 degrees of freedom (position only)
+threshold = chi2inv95[2]  # 5.9915
+```
+
+## Example
+
+```python
+import numpy as np
+from yolox.tracker.kalman_filter import KalmanFilter
+
+kf = KalmanFilter()
+
+# Initialize from the first detection (xyah format)
+measurement = np.array([320.0, 240.0, 0.5, 180.0])  # cx, cy, a, h
+mean, cov = kf.initiate(measurement)
+
+# Prediction step (no new detection available)
+mean, cov = kf.predict(mean, cov)
+
+# Update step (new detection matched to this track)
+new_measurement = np.array([323.0, 242.0, 0.5, 181.0])
+mean, cov = kf.update(mean, cov, new_measurement)
+```

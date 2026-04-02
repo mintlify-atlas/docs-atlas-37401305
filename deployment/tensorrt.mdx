@@ -1,0 +1,152 @@
+---
+title: 'TensorRT'
+description: 'Deploy ByteTrack with NVIDIA TensorRT using the Python API or a C++ application.'
+keywords: ['bytetrack', 'tensorrt', 'gpu', 'inference', 'trt', 'nvidia', 'c++']
+---
+
+ByteTrack provides two TensorRT deployment paths: a Python path using `torch2trt` and a C++ path that loads a serialized engine file directly. The Python path is simpler to set up; the C++ path achieves higher throughput (~200 FPS).
+
+<Warning>
+TensorRT deployment has the following constraints:
+- Model fusing (`--fuse`) is **not supported**. Omit that flag when running with TensorRT.
+- Distributed inference is **not supported**. Use a single GPU only.
+- `batch_size` must be `1`.
+</Warning>
+
+## Dependencies
+
+- [TensorRT 7](https://docs.nvidia.com/deeplearning/tensorrt/install-guide/index.html) (version 7 recommended)
+- [torch2trt](https://github.com/NVIDIA-AI-IOT/torch2trt)
+- CUDA and cuDNN
+
+Follow the official installation guides for TensorRT and torch2trt before proceeding.
+
+---
+
+## Python path
+
+The Python path converts a PyTorch checkpoint to a TensorRT engine using `tools/trt.py`, then runs inference with the standard `demo_track.py` script.
+
+<Steps>
+  <Step title="Convert the model">
+    Run `tools/trt.py` to produce a TensorRT engine. The script saves both `model_trt.pth` and `model_trt.engine` to the YOLOX output directory, and also copies the engine file to `deploy/TensorRT/cpp/model_trt.engine`.
+
+    ```bash
+    cd <ByteTrack_HOME>
+    python3 tools/trt.py \
+      -f exps/example/mot/yolox_s_mix_det.py \
+      -c pretrained/bytetrack_s_mot17.pth.tar
+    ```
+
+    Conversion arguments:
+
+    | Argument | Description |
+    |---|---|
+    | `-f / --exp_file` | Experiment description file |
+    | `-c / --ckpt` | Path to the PyTorch checkpoint |
+    | `-n / --name` | Model name (alternative to `--exp_file`) |
+    | `--experiment-name` | Override the output experiment name |
+
+    The script runs `torch2trt` with `fp16_mode=True` and a max workspace size of 4 GB (`1 << 32`).
+  </Step>
+  <Step title="Run the TensorRT demo">
+    Use `demo_track.py` with the `--trt` flag. Do **not** pass `--fuse`.
+
+    ```bash
+    cd <ByteTrack_HOME>
+    python3 tools/demo_track.py video \
+      -f exps/example/mot/yolox_s_mix_det.py \
+      --trt \
+      --save_result
+    ```
+
+    This achieves approximately **130 FPS** on GPU.
+  </Step>
+</Steps>
+
+---
+
+## C++ path
+
+The C++ application loads the serialized `.engine` file produced during the Python conversion step and runs inference at approximately **200 FPS**.
+
+### Prerequisites
+
+Install OpenCV and Eigen:
+
+```bash
+sudo apt-get install libopencv-dev
+```
+
+Download eigen-3.3.9 and build it:
+
+```bash
+unzip eigen-3.3.9.zip
+cd eigen-3.3.9
+mkdir build && cd build
+cmake ..
+sudo make install
+```
+
+### Configure CMakeLists.txt
+
+Open `deploy/TensorRT/cpp/CMakeLists.txt` and update the paths to match your CUDA, cuDNN, and TensorRT installations:
+
+```cmake
+# cuda
+include_directories(/usr/local/cuda/include)
+link_directories(/usr/local/cuda/lib64)
+
+# cudnn
+include_directories(/data/cuda/cuda-10.2/cudnn/v8.0.4/include)
+link_directories(/data/cuda/cuda-10.2/cudnn/v8.0.4/lib64)
+
+# tensorrt
+include_directories(/opt/tiger/demo/TensorRT-7.2.3.4/include)
+link_directories(/opt/tiger/demo/TensorRT-7.2.3.4/lib)
+```
+
+### Set input resolution
+
+For `bytetrack_s`, the default input size is `1088 × 608`. For `bytetrack_m`, `bytetrack_l`, and `bytetrack_x`, use `1440 × 800`. Edit `src/bytetrack.cpp`:
+
+```cpp
+static const int INPUT_W = 1088;
+static const int INPUT_H = 608;
+```
+
+### Prepare the engine file
+
+The Python conversion step (`tools/trt.py`) automatically copies the engine to `deploy/TensorRT/cpp/model_trt.engine`. Verify the file exists before building.
+
+### Build and run
+
+<Steps>
+  <Step title="Build the C++ application">
+    ```bash
+    cd <ByteTrack_HOME>/deploy/TensorRT/cpp
+    mkdir build && cd build
+    cmake ..
+    make
+    ```
+  </Step>
+  <Step title="Run inference">
+    ```bash
+    ./bytetrack ../../../../YOLOX_outputs/yolox_s_mix_det/model_trt.engine \
+      -i ../../../../videos/palace.mp4
+    ```
+
+    This achieves approximately **200 FPS** on GPU.
+  </Step>
+</Steps>
+
+<Note>
+If the output video is missing frames, pre-process the input video first:
+
+```bash
+cd <ByteTrack_HOME>
+python3 tools/convert_video.py
+```
+
+Then pass the converted video to the C++ demo.
+</Note>

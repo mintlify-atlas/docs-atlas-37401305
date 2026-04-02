@@ -1,0 +1,140 @@
+---
+title: 'BYTETracker'
+description: 'API reference for the BYTETracker class, the core multi-object tracker.'
+keywords: ['bytetracker', 'tracker', 'API', 'multi-object tracking']
+---
+
+`BYTETracker` is the main tracker class. It receives per-frame detections and maintains track state across frames using a two-stage association strategy: high-score detections are matched first, then low-score detections are used to recover occluded or partially visible objects.
+
+```python
+from yolox.tracker.byte_tracker import BYTETracker
+```
+
+## Constructor
+
+```python
+BYTETracker(args, frame_rate=30)
+```
+
+<ParamField path="args" type="object" required>
+  Namespace object containing tracker configuration. Typically parsed from command-line arguments using `argparse`. Required fields are documented below.
+</ParamField>
+
+<ParamField path="args.track_thresh" type="float">
+  High detection confidence threshold. Detections with scores above this value are used in the first association stage. The internal new-track activation threshold is set to `track_thresh + 0.1`. Default is **0.6** in `tools/track.py` and **0.5** in `tools/demo_track.py`.
+</ParamField>
+
+<ParamField path="args.track_buffer" type="int" default="30">
+  Number of frames to retain a lost track before removing it. The effective buffer size is scaled by `frame_rate / 30.0`, so the threshold corresponds to seconds, not raw frame count.
+</ParamField>
+
+<ParamField path="args.match_thresh" type="float">
+  IoU cost threshold for the first-stage Hungarian assignment. Pairs with cost above this threshold are rejected. Default is **0.9** in `tools/track.py` and **0.8** in `tools/demo_track.py`.
+</ParamField>
+
+<ParamField path="args.mot20" type="boolean" default="false">
+  When `True`, disables score fusing during IoU-based association. Required when running on MOT20 sequences.
+</ParamField>
+
+<ParamField path="frame_rate" type="int" default="30">
+  Frame rate of the input video. Used to scale `track_buffer` so that the lost-track timeout is consistent in seconds across different frame rates.
+</ParamField>
+
+## Internal state
+
+The tracker maintains three lists of `STrack` objects that reflect each track's current lifecycle stage:
+
+<ResponseField name="tracked_stracks" type="list[STrack]">
+  Tracks that have been successfully matched and updated in the current or a recent frame.
+</ResponseField>
+
+<ResponseField name="lost_stracks" type="list[STrack]">
+  Tracks that were not matched in the current frame. Retained for up to `max_time_lost` frames before being removed.
+</ResponseField>
+
+<ResponseField name="removed_stracks" type="list[STrack]">
+  Tracks that have been permanently removed, either because they exceeded the lost buffer or were short-lived unconfirmed tracks.
+</ResponseField>
+
+## Methods
+
+### update
+
+```python
+update(output_results, img_info, img_size) -> list[STrack]
+```
+
+Process one frame of detections and return the set of active tracks.
+
+<ParamField path="output_results" type="ndarray" required>
+  Detection array from the YOLOX detector. Accepts two shapes:
+
+  - Shape `(N, 5)`: columns are `[x1, y1, x2, y2, score]`. Scores are used directly.
+  - Shape `(N, 6)`: columns are `[x1, y1, x2, y2, obj_conf, cls_conf]`. The final score is computed as `obj_conf * cls_conf`.
+
+  Bounding box coordinates are in the model's input resolution and are rescaled to the original image resolution internally.
+</ParamField>
+
+<ParamField path="img_info" type="list[int]" required>
+  Original image dimensions as `[height, width]`. Used to compute the rescaling factor from model input size to image coordinates.
+</ParamField>
+
+<ParamField path="img_size" type="list[int]" required>
+  Model input dimensions as `[height, width]`. Combined with `img_info` to rescale bounding boxes.
+</ParamField>
+
+Returns a `list[STrack]` containing only activated tracks (`is_activated == True`) at the end of the frame.
+
+## Association pipeline
+
+Each call to `update` runs through five steps:
+
+<Steps>
+  <Step title="Split detections by score">
+    Detections with score `> track_thresh` form the high-confidence set. Detections with score between `0.1` and `track_thresh` form the low-confidence set.
+  </Step>
+  <Step title="First association">
+    Active and lost tracks are predicted forward with the Kalman filter, then matched to high-confidence detections using Hungarian assignment on the IoU cost matrix (fused with detection scores unless `mot20=True`). Threshold: `match_thresh`.
+  </Step>
+  <Step title="Second association">
+    Remaining tracked (but unmatched) tracks are matched against the low-confidence detections using IoU distance. Threshold: `0.5`.
+  </Step>
+  <Step title="Unconfirmed track association">
+    Tracks that appeared in only one previous frame are matched against the remaining high-confidence detections. Threshold: `0.7`.
+  </Step>
+  <Step title="State update">
+    New tracks are initialized for unmatched high-confidence detections above `track_thresh + 0.1`. Lost tracks that have exceeded `max_time_lost` are removed.
+  </Step>
+</Steps>
+
+## Usage example
+
+```python
+import argparse
+import numpy as np
+from yolox.tracker.byte_tracker import BYTETracker
+
+# Build an args namespace matching the expected fields
+args = argparse.Namespace(
+    track_thresh=0.6,
+    track_buffer=30,
+    match_thresh=0.9,
+    mot20=False,
+)
+
+tracker = BYTETracker(args, frame_rate=30)
+
+for frame_id, (detections, img_info, img_size) in enumerate(video_frames):
+    # detections: np.ndarray of shape (N, 5) with columns [x1, y1, x2, y2, score]
+    online_targets = tracker.update(detections, img_info, img_size)
+
+    for track in online_targets:
+        tlwh = track.tlwh          # [x, y, w, h]
+        track_id = track.track_id
+        score = track.score
+        print(f"Frame {frame_id}: track {track_id} at {tlwh} (score={score:.2f})")
+```
+
+<Warning>
+`BYTETracker` is stateful. Each instance tracks one video sequence. Create a new instance for each new sequence to reset track IDs and internal state.
+</Warning>

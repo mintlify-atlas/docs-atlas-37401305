@@ -1,80 +1,134 @@
 ---
 title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+description: "Run ByteTrack on a video file using a pretrained model."
+keywords: ["bytetrack", "quickstart", "demo", "tracking", "MOT17", "pretrained"]
 ---
 
-## Get started in three steps
+This guide gets you from a fresh install to tracked output in four steps. You will download a pretrained model, run the demo script on a video, evaluate on MOT17 half val, and find your results.
 
-Get your documentation site running locally and make your first customization.
+<Note>
+  Complete [installation](/installation) before starting. You need `pretrained/`, `datasets/`, and `YOLOX_outputs/` directories at the root of the ByteTrack repository.
+</Note>
 
-### Step 1: Set up your local environment
+<Steps>
+  <Step title="Download a pretrained model">
+    Go to the [Model Zoo](/reference/model-zoo) and download the model you want to use. For general use, `bytetrack_x_mot17` gives the best accuracy on MOT17 scenes.
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+    Place the downloaded file under `pretrained/` in your ByteTrack directory:
 
-### Step 2: Deploy your changes
+    ```
+    ByteTrack/
+    └── pretrained/
+        └── bytetrack_x_mot17.pth.tar
+    ```
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    <Tip>
+      For faster inference or resource-constrained environments, use `bytetrack_s_mot17` (64.5 FPS) or one of the light models (`bytetrack_tiny_mot17`, `bytetrack_nano_mot17`). See [Model Zoo](/reference/model-zoo) for the full list with MOTA and FPS numbers.
+    </Tip>
+  </Step>
+  <Step title="Run the demo on a video">
+    `tools/demo_track.py` accepts three demo modes: `image`, `video`, and `webcam`. Pass `video` as the first positional argument, then point `--path` to your video file.
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    ```bash
+    python3 tools/demo_track.py video \
+      -f exps/example/mot/yolox_x_mix_det.py \
+      -c pretrained/bytetrack_x_mot17.pth.tar \
+      --path ./videos/palace.mp4 \
+      --fp16 \
+      --fuse \
+      --save_result
+    ```
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    Key flags:
 
-### Step 3: Go live
+    | Flag | Default | Description |
+    |------|---------|-------------|
+    | `-f`, `--exp_file` | — | Path to the experiment config file |
+    | `-c`, `--ckpt` | — | Path to the model checkpoint |
+    | `--path` | `./videos/palace.mp4` | Path to the input video file |
+    | `--device` | `gpu` | Device to run inference on: `gpu` or `cpu` |
+    | `--fp16` | false | Use mixed-precision inference |
+    | `--fuse` | false | Fuse conv and batch norm layers |
+    | `--save_result` | false | Write the tracked video and a results `.txt` to `YOLOX_outputs/` |
+    | `--track_thresh` | 0.5 | Minimum detection confidence to initiate tracking |
+    | `--track_buffer` | 30 | Frames to keep a lost track alive |
+    | `--match_thresh` | 0.8 | IoU threshold for the first-pass association |
+    | `--min_box_area` | 10 | Filter out detections smaller than this area |
+    | `--aspect_ratio_thresh` | 1.6 | Filter out boxes with width/height ratio above this value |
+    | `--fps` | 30 | Frame rate used when reading webcam input |
+    | `--tsize` | — | Override test image size (square) |
+    | `--conf` | — | Override test confidence threshold |
+    | `--nms` | — | Override NMS threshold |
+    | `--trt` | false | Use a TensorRT model for inference |
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    <Note>
+      `--fp16` and `--fuse` both require a CUDA GPU. Drop these flags if you are running on CPU.
+    </Note>
+  </Step>
+  <Step title="Evaluate on MOT17 half val">
+    To reproduce the reported 76.6 MOTA on MOT17 half val, use `tools/track.py` with the ablation model and experiment config:
+
+    ```bash
+    python3 tools/track.py \
+      -f exps/example/mot/yolox_x_ablation.py \
+      -c pretrained/bytetrack_ablation.pth.tar \
+      -b 1 \
+      -d 1 \
+      --fp16 \
+      --fuse
+    ```
+
+    For the full MOT17 test submission (79+ MOTA), use the MOT17 test model:
+
+    ```bash
+    python3 tools/track.py \
+      -f exps/example/mot/yolox_x_mix_det.py \
+      -c pretrained/bytetrack_x_mot17.pth.tar \
+      -b 1 \
+      -d 1 \
+      --fp16 \
+      --fuse
+
+    python3 tools/interpolation.py
+    ```
+
+    The `-b` flag sets batch size and `-d` sets the number of GPUs.
+  </Step>
+  <Step title="View results">
+    When `--save_result` is set, output is written to `YOLOX_outputs/<experiment-name>/track_vis/`:
+
+    ```
+    YOLOX_outputs/
+    └── yolox_x_mix_det/
+        └── track_vis/
+            └── 2024_01_01_12_00_00/
+                ├── palace.mp4          # tracked video with bounding boxes
+                └── 2024_01_01_12_00_00.txt  # per-frame results in MOT format
+    ```
+
+    The `.txt` results file uses the MOT challenge format:
+
+    ```
+    frame, id, x1, y1, w, h, score, -1, -1, -1
+    ```
+
+    Each row is one tracked object in one frame. You can submit these files directly to [MOTChallenge](https://motchallenge.net/) for official evaluation.
+  </Step>
+</Steps>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Model Zoo" icon="database" href="/reference/model-zoo">
+    Browse all pretrained models for MOT17, MOT20, and ablation experiments.
+  </Card>
+  <Card title="Data preparation" icon="folder-open" href="/guides/data-preparation">
+    Download and convert MOT17, MOT20, CrowdHuman, and other datasets.
+  </Card>
+  <Card title="Training" icon="graduation-cap" href="/guides/training">
+    Train ByteTrack on MOT17, MOT20, or a custom dataset.
+  </Card>
+  <Card title="Deployment" icon="server" href="/deployment/overview">
+    Export to ONNX, TensorRT, ncnn, or DeepStream for production use.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

@@ -1,0 +1,60 @@
+---
+title: "Introduction"
+description: "ByteTrack is a simple, fast, and strong multi-object tracker that achieves state-of-the-art performance by associating every detection box."
+keywords: ["bytetrack", "multi-object tracking", "BYTE algorithm", "MOT17", "MOT20", "YOLOX"]
+---
+
+ByteTrack is a multi-object tracker built around the **BYTE algorithm** — a two-stage association method that processes every detection box, not just the high-confidence ones. By recovering objects that most trackers silently discard, ByteTrack reduces missed detections, fragmented trajectories, and identity switches across crowded scenes.
+
+## The BYTE algorithm
+
+Most tracking methods work by associating only those detection boxes whose scores exceed a fixed threshold. Objects that are partially occluded, partially out of frame, or otherwise hard to detect fall below this threshold and are simply dropped — causing broken tracklets and high identity-switch counts.
+
+BYTE solves this with a two-stage association strategy:
+
+1. **First pass** — associate high-score detection boxes with existing tracklets using IoU or appearance similarity, as conventional trackers do.
+2. **Second pass** — take the low-score detection boxes that were ignored and match them against the unmatched tracklets from the first pass, using their similarity to recover true objects and discard background noise.
+
+This makes BYTE a generic method: when applied to 9 different state-of-the-art trackers, it achieves consistent IDF1 improvements of 1 to 10 points.
+
+## Performance
+
+ByteTrack achieves state-of-the-art results on the MOT17 and MOT20 challenge test sets.
+
+| Dataset | MOTA | IDF1 | HOTA | MT | ML | IDs | FPS |
+|---------|------|------|------|------|------|-----|-----|
+| MOT17 | 80.3 | 77.3 | 63.1 | 53.2% | 14.5% | 2196 | 29.6 |
+| MOT20 | 77.8 | 75.2 | 61.3 | 69.2% | 9.5% | 1223 | 13.7 |
+
+The MOT17 result of **80.3 MOTA, 77.3 IDF1, and 63.1 HOTA** was the first time these scores were achieved simultaneously, running at 30 FPS on a single NVIDIA V100 GPU.
+
+## Publication
+
+ByteTrack was accepted at **ECCV 2022**.
+
+> **ByteTrack: Multi-Object Tracking by Associating Every Detection Box**
+> Yifu Zhang, Peize Sun, Yi Jiang, Dongdong Yu, Fucheng Weng, Zehuan Yuan, Ping Luo, Wenyu Liu, Xinggang Wang
+> [arXiv 2110.06864](https://arxiv.org/abs/2110.06864)
+
+```bibtex
+@article{zhang2022bytetrack,
+  title={ByteTrack: Multi-Object Tracking by Associating Every Detection Box},
+  author={Zhang, Yifu and Sun, Peize and Jiang, Yi and Yu, Dongdong and Weng, Fucheng and Yuan, Zehuan and Luo, Ping and Liu, Wenyu and Wang, Xinggang},
+  booktitle={Proceedings of the European Conference on Computer Vision (ECCV)},
+  year={2022}
+}
+```
+
+## Explore
+
+<CardGroup cols={3}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Download a pretrained model and run tracking on a video in minutes.
+  </Card>
+  <Card title="BYTE algorithm" icon="brain" href="/concepts/byte-algorithm">
+    Understand the two-stage association strategy in depth.
+  </Card>
+  <Card title="Guides" icon="book-open" href="/guides/data-preparation">
+    Prepare datasets, train models, and evaluate on MOT benchmarks.
+  </Card>
+</CardGroup>

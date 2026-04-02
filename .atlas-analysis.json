@@ -1,0 +1,111 @@
+{
+  "projectType": "ai-ml",
+  "projectName": "ByteTrack",
+  "projectDescription": "A simple, fast, and strong multi-object tracker that achieves state-of-the-art performance by associating every detection box — including low-confidence ones — using the BYTE algorithm.",
+  "theme": "palm",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Concepts",
+            "pages": [
+              "concepts/byte-algorithm",
+              "concepts/architecture"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/data-preparation",
+              "guides/training",
+              "guides/tracking",
+              "guides/custom-datasets",
+              "guides/other-trackers"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/overview",
+              "deployment/onnx",
+              "deployment/tensorrt",
+              "deployment/ncnn",
+              "deployment/deepstream"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "Model Zoo",
+            "pages": [
+              "reference/model-zoo"
+            ]
+          },
+          {
+            "group": "API Reference",
+            "pages": [
+              "reference/bytetracker",
+              "reference/strack",
+              "reference/kalman-filter",
+              "reference/matching"
+            ]
+          },
+          {
+            "group": "Evaluation",
+            "pages": [
+              "reference/benchmarks",
+              "reference/metrics"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Two-stage association using both high and low confidence detections (BYTE algorithm)",
+    "State-of-the-art MOT17 and MOT20 performance (80.3 MOTA, 77.3 IDF1 on MOT17)",
+    "Real-time tracking at 30+ FPS on a single V100 GPU",
+    "YOLOX-based detection backbone with multiple model sizes (nano to X)",
+    "Compatible with any detector via the BYTETracker API",
+    "Multi-platform deployment: ONNX, TensorRT (Python/C++), ncnn, DeepStream",
+    "Kalman filter-based motion prediction for robust trajectory maintenance",
+    "Drop-in integration with SORT, DeepSORT, and MOTDT trackers"
+  ],
+  "publicApiSurface": [
+    "BYTETracker(args, frame_rate=30)",
+    "BYTETracker.update(output_results, img_info, img_size)",
+    "STrack(tlwh, score)",
+    "STrack.multi_predict(stracks)",
+    "STrack.tlwh",
+    "STrack.tlbr",
+    "STrack.tlwh_to_xyah(tlwh)",
+    "STrack.tlbr_to_tlwh(tlbr)",
+    "KalmanFilter.initiate(measurement)",
+    "KalmanFilter.predict(mean, covariance)",
+    "KalmanFilter.update(mean, covariance, measurement)",
+    "matching.iou_distance(atracks, btracks)",
+    "matching.linear_assignment(cost_matrix, thresh)",
+    "matching.fuse_score(cost_matrix, detections)",
+    "tools/train.py",
+    "tools/track.py",
+    "tools/demo_track.py",
+    "tools/export_onnx.py",
+    "tools/interpolation.py"
+  ]
+}

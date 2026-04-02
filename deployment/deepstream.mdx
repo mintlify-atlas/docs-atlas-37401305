@@ -1,0 +1,66 @@
+---
+title: 'NVIDIA DeepStream'
+description: 'Integrate ByteTrack as a custom low-level tracker library in NVIDIA DeepStream 6 for high-throughput video analytics pipelines.'
+keywords: ['bytetrack', 'deepstream', 'nvidia', 'video analytics', 'streaming', 'c++', 'tracker']
+---
+
+[NVIDIA DeepStream](https://developer.nvidia.com/deepstream-sdk) is a streaming analytics toolkit for building GPU-accelerated video understanding pipelines. This deployment path compiles ByteTrack's C++ tracking code into a shared library (`libByteTracker.so`) that DeepStream loads as a custom low-level tracker.
+
+## How it works
+
+DeepStream's `gst-nvtracker` plugin accepts a custom tracker library through its `ll-lib-file` configuration key. ByteTrack implements the required low-level tracker interface (`NvMOTContext`) so it can be dropped into any existing DeepStream pipeline alongside any detector.
+
+## Build the library
+
+<Steps>
+  <Step title="Navigate to the DeepStream deploy directory">
+    ```bash
+    cd <ByteTrack_HOME>/deploy/DeepStream
+    ```
+  </Step>
+  <Step title="Build">
+    ```bash
+    mkdir build && cd build
+    cmake ..
+    make ByteTracker
+    ```
+
+    This produces `./lib/libByteTracker.so`.
+  </Step>
+  <Step title="Install the library">
+    Copy the shared library to the DeepStream library directory:
+
+    ```bash
+    sudo cp lib/libByteTracker.so /opt/nvidia/deepstream/deepstream/lib/
+    ```
+  </Step>
+</Steps>
+
+## Configure DeepStream
+
+Add a `[tracker]` section to your `deepstream_app_config.txt`:
+
+```ini
+[tracker]
+enable=1
+tracker-width=640
+tracker-height=384
+gpu-id=0
+ll-lib-file=/opt/nvidia/deepstream/deepstream/lib/libByteTracker.so
+enable-batch-process=1
+```
+
+<Note>
+`tracker-width` and `tracker-height` define the resolution at which the tracker operates. These do not need to match the detector input resolution.
+</Note>
+
+Once the config is updated, run your DeepStream application as usual. The pipeline will use ByteTrack for all multi-object tracking.
+
+## Using different detectors
+
+You can pair ByteTrack with any detector that DeepStream supports. The [DeepStream-Yolo](https://github.com/marcoslucianops/DeepStream-Yolo) project provides a straightforward way to use YOLO-family detectors. Add the ByteTrack tracker config after setting up your detector config.
+
+## References
+
+- [How to implement a custom low-level tracker library in DeepStream](https://docs.nvidia.com/metropolis/deepstream/dev-guide/text/DS_plugin_gst-nvtracker.html#how-to-implement-a-custom-low-level-tracker-library)
+- [ByteTrack source on GitHub](https://github.com/ifzhang/ByteTrack)

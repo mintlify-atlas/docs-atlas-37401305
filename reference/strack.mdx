@@ -1,0 +1,222 @@
+---
+title: 'STrack'
+description: 'API reference for the STrack class, representing a single object tracklet.'
+keywords: ['strack', 'tracklet', 'bounding box', 'kalman filter', 'track state']
+---
+
+`STrack` represents a single tracked object (tracklet). It extends `BaseTrack` and couples a Kalman filter state with bounding box representation utilities. Each `STrack` instance corresponds to one object identity across frames.
+
+```python
+from yolox.tracker.byte_tracker import STrack
+```
+
+## Track states
+
+Track lifecycle is governed by the `TrackState` enum defined in `yolox/tracker/basetrack.py`:
+
+| Value | Name | Description |
+|---|---|---|
+| `0` | `New` | Track created but not yet activated. Exists for at most one frame. |
+| `1` | `Tracked` | Active track matched in the current frame. |
+| `2` | `Lost` | Track not matched in the current frame. Kept alive for `max_time_lost` frames. |
+| `3` | `Removed` | Track permanently removed from the tracker. |
+
+## Constructor
+
+```python
+STrack(tlwh, score)
+```
+
+<ParamField path="tlwh" type="ndarray" required>
+  Initial bounding box in `[top-left x, top-left y, width, height]` format. Stored as a float array.
+</ParamField>
+
+<ParamField path="score" type="float" required>
+  Detection confidence score for this tracklet.
+</ParamField>
+
+A newly constructed `STrack` is not yet activated. Call `activate()` to initialize its Kalman filter state and assign a track ID.
+
+## Bounding box formats
+
+`STrack` works with three bounding box representations:
+
+<AccordionGroup>
+  <Accordion title="tlwh — top-left x, top-left y, width, height">
+    `[x, y, w, h]` where `(x, y)` is the top-left corner. This is the primary storage format.
+  </Accordion>
+  <Accordion title="tlbr — top-left x, top-left y, bottom-right x, bottom-right y">
+    `[x1, y1, x2, y2]` corner format, commonly used by detectors and for IoU computation.
+  </Accordion>
+  <Accordion title="xyah — center x, center y, aspect ratio, height">
+    `[cx, cy, a, h]` where `a = w / h`. This is the internal Kalman filter measurement format.
+  </Accordion>
+</AccordionGroup>
+
+## Properties
+
+<ResponseField name="tlwh" type="ndarray">
+  Current bounding box as `[x, y, w, h]`. If the Kalman filter has been initialized, this is derived from the filter's mean state. Otherwise, returns the original stored value.
+</ResponseField>
+
+<ResponseField name="tlbr" type="ndarray">
+  Current bounding box as `[x1, y1, x2, y2]`. Computed from `tlwh` by adding width and height to the top-left coordinates.
+</ResponseField>
+
+<ResponseField name="track_id" type="int">
+  Globally unique integer identity assigned when the track is activated.
+</ResponseField>
+
+<ResponseField name="score" type="float">
+  Detection confidence score. Updated on each matched frame.
+</ResponseField>
+
+<ResponseField name="frame_id" type="int">
+  Most recent frame index in which this track was updated.
+</ResponseField>
+
+<ResponseField name="start_frame" type="int">
+  Frame index at which this track was first activated.
+</ResponseField>
+
+<ResponseField name="is_activated" type="boolean">
+  `True` once the track has been confirmed (activated and matched at least once after the first frame). Only activated tracks are returned by `BYTETracker.update()`.
+</ResponseField>
+
+<ResponseField name="state" type="int">
+  Current `TrackState` value. One of `New (0)`, `Tracked (1)`, `Lost (2)`, or `Removed (3)`.
+</ResponseField>
+
+<ResponseField name="tracklet_len" type="int">
+  Number of consecutive frames the track has been in the `Tracked` state since last activation or re-activation. Reset to `0` on `activate()` and `re_activate()`.
+</ResponseField>
+
+## Instance methods
+
+### predict
+
+```python
+predict()
+```
+
+Advance the Kalman filter state by one time step. If the track is not in the `Tracked` state, the velocity component of the height (`mean[7]`) is zeroed before prediction to prevent drift.
+
+### activate
+
+```python
+activate(kalman_filter, frame_id)
+```
+
+Initialize the Kalman filter, assign a new global track ID, and transition to `TrackState.Tracked`. Called when a new track is confirmed.
+
+<ParamField path="kalman_filter" type="KalmanFilter" required>
+  Shared `KalmanFilter` instance from `BYTETracker`. Used for all subsequent predict/update calls.
+</ParamField>
+
+<ParamField path="frame_id" type="int" required>
+  Current frame index. If `frame_id == 1`, `is_activated` is immediately set to `True`.
+</ParamField>
+
+### re_activate
+
+```python
+re_activate(new_track, frame_id, new_id=False)
+```
+
+Re-associate a lost track with a new detection. Updates the Kalman filter, resets `tracklet_len`, and sets `is_activated = True`.
+
+<ParamField path="new_track" type="STrack" required>
+  The detection-based `STrack` to merge into this track.
+</ParamField>
+
+<ParamField path="frame_id" type="int" required>
+  Current frame index.
+</ParamField>
+
+<ParamField path="new_id" type="boolean" default="false">
+  If `True`, assign a new global track ID instead of retaining the existing one.
+</ParamField>
+
+### update
+
+```python
+update(new_track, frame_id)
+```
+
+Update a matched, active track with a new detection. Increments `tracklet_len`, runs a Kalman filter correction step with the new measurement, and updates the detection score.
+
+<ParamField path="new_track" type="STrack" required>
+  The matched detection-based `STrack`.
+</ParamField>
+
+<ParamField path="frame_id" type="int" required>
+  Current frame index.
+</ParamField>
+
+### to_xyah
+
+```python
+to_xyah() -> ndarray
+```
+
+Return the current bounding box in `xyah` format by converting from `tlwh`.
+
+## Static methods
+
+### multi_predict
+
+```python
+STrack.multi_predict(stracks)
+```
+
+Vectorized Kalman filter prediction for a list of tracks. More efficient than calling `predict()` on each track individually. Updates `mean` and `covariance` in-place on each track.
+
+<ParamField path="stracks" type="list[STrack]" required>
+  List of tracks to advance by one time step.
+</ParamField>
+
+### tlwh_to_xyah
+
+```python
+STrack.tlwh_to_xyah(tlwh) -> ndarray
+```
+
+Convert `[x, y, w, h]` to `[cx, cy, a, h]` where `cx = x + w/2`, `cy = y + h/2`, `a = w / h`.
+
+### tlbr_to_tlwh
+
+```python
+STrack.tlbr_to_tlwh(tlbr) -> ndarray
+```
+
+Convert `[x1, y1, x2, y2]` to `[x, y, w, h]` by subtracting top-left from bottom-right.
+
+### tlwh_to_tlbr
+
+```python
+STrack.tlwh_to_tlbr(tlwh) -> ndarray
+```
+
+Convert `[x, y, w, h]` to `[x1, y1, x2, y2]` by adding width and height to the top-left coordinates.
+
+## Example
+
+```python
+import numpy as np
+from yolox.tracker.byte_tracker import STrack
+from yolox.tracker.kalman_filter import KalmanFilter
+
+# Create a track from a tlbr detection box and confidence score
+tlbr = np.array([100.0, 150.0, 200.0, 350.0])
+score = 0.92
+track = STrack(STrack.tlbr_to_tlwh(tlbr), score)
+
+# Activate the track on frame 1
+kf = KalmanFilter()
+track.activate(kf, frame_id=1)
+
+print(track.track_id)   # globally unique integer
+print(track.tlwh)       # [100, 150, 100, 200]
+print(track.tlbr)       # [100, 150, 200, 350]
+print(track.to_xyah())  # [150, 250, 0.5, 200]
+```

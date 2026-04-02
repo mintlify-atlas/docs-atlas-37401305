@@ -1,0 +1,89 @@
+---
+title: 'Tracking metrics'
+description: 'Definitions and formulas for the tracking evaluation metrics used in ByteTrack benchmarks.'
+keywords: ['MOTA', 'IDF1', 'HOTA', 'tracking metrics', 'MOT challenge', 'evaluation']
+---
+
+The MOT Challenge uses a standard set of metrics to evaluate multi-object tracking systems. This page explains each metric, how it is computed, and what it measures.
+
+## MOTA — Multi-Object Tracking Accuracy
+
+MOTA is the primary benchmark metric. It aggregates three error types into a single score:
+
+```
+MOTA = 1 - (FP + FN + IDs) / GT
+```
+
+Where `GT` is the total number of ground-truth object-frame pairs. Values range from negative infinity to 1; a higher value indicates better overall tracking performance.
+
+<Info>
+MOTA penalizes false positives, missed detections, and identity switches equally. A system that trades fewer identity switches for more false positives may achieve the same MOTA but a different IDF1 score.
+</Info>
+
+## IDF1 — ID F1 Score
+
+IDF1 measures how well the tracker maintains consistent object identities over time:
+
+```
+IDF1 = 2 * IDTP / (2 * IDTP + IDFP + IDFN)
+```
+
+Where IDTP (ID True Positives) are detections assigned to the correct identity across the full sequence. Unlike MOTA, IDF1 is sensitive to long-range identity consistency, not just per-frame detection quality.
+
+## HOTA — Higher Order Tracking Accuracy
+
+HOTA is a more recent metric designed to balance detection and association quality:
+
+```
+HOTA = sqrt(DetA * AssA)
+```
+
+Where `DetA` measures detection accuracy (analogous to F1 over matched detections) and `AssA` measures association accuracy (how consistently detected objects are linked across time). HOTA is computed at multiple IoU thresholds and averaged.
+
+<Tip>
+HOTA is less sensitive to the FP/FN trade-off than MOTA and is generally considered a fairer overall indicator of tracker quality.
+</Tip>
+
+## MT — Mostly Tracked
+
+The percentage of ground-truth trajectories that are tracked for more than **80%** of their total lifespan. A trajectory counts as mostly tracked if it is continuously matched for at least 80% of the frames in which the object appears.
+
+Higher MT indicates the tracker rarely loses objects for extended periods.
+
+## ML — Mostly Lost
+
+The percentage of ground-truth trajectories that are tracked for less than **20%** of their lifespan. A trajectory that is matched in fewer than 20% of its frames counts as mostly lost.
+
+Lower ML is better. High ML typically indicates missed detections or early track termination.
+
+## FP — False Positives
+
+The total number of predicted bounding boxes that do not correspond to any ground-truth object (above the IoU matching threshold of 0.5 used by MOT Challenge). False positives inflate the tracker's output with non-existent objects.
+
+## FN — False Negatives
+
+The total number of ground-truth objects that were not matched by any predicted bounding box. False negatives represent objects the tracker failed to detect or lost.
+
+## IDs — Identity Switches
+
+The total number of times a tracked object's identity changes during the sequence. An identity switch occurs when a previously tracked object is re-associated with a different track ID, typically after a short occlusion or missed detection.
+
+Lower IDs indicate more stable long-term association. BYTE's two-stage matching strategy is specifically designed to reduce identity switches by recovering lost objects using low-score detections before discarding them.
+
+## FPS — Frames Per Second
+
+The inference speed of the full tracking pipeline (detection + association) on a single NVIDIA V100 GPU. FPS is reported alongside accuracy metrics to characterize the speed-accuracy trade-off of each model configuration.
+
+## Summary table
+
+| Metric | Direction | What it measures |
+|---|---|---|
+| MOTA | Higher is better | Overall accuracy: FP + FN + IDs combined |
+| IDF1 | Higher is better | Identity preservation across frames |
+| HOTA | Higher is better | Balanced detection and association accuracy |
+| MT | Higher is better | Fraction of trajectories tracked over 80% of lifespan |
+| ML | Lower is better | Fraction of trajectories tracked under 20% of lifespan |
+| FP | Lower is better | Spurious detections |
+| FN | Lower is better | Missed ground-truth objects |
+| IDs | Lower is better | Identity switches |
+| FPS | Higher is better | Inference speed |

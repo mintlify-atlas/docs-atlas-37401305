@@ -1,0 +1,105 @@
+---
+title: 'Model zoo'
+description: 'Pretrained ByteTrack models for MOT17 and MOT20 benchmarks.'
+keywords: ['bytetrack', 'pretrained models', 'MOT17', 'MOT20', 'model zoo']
+---
+
+ByteTrack provides pretrained models across multiple scales and benchmarks. All models use a YOLOX detector backbone. Download links are available on the [ByteTrack GitHub README](https://github.com/ifzhang/ByteTrack).
+
+<Note>
+Place downloaded model files under `<ByteTrack_HOME>/pretrained/`. For example: `pretrained/bytetrack_x_mot17.pth.tar`.
+</Note>
+
+## MOT17 ablation model
+
+Trained on CrowdHuman and MOT17 half train. Evaluated on MOT17 half val.
+
+| Model | MOTA | IDF1 | IDs | FPS |
+|---|---|---|---|---|
+| ByteTrack_ablation | 76.6 | 79.3 | 159 | 29.6 |
+
+Use this model when running ablation studies or evaluating on the MOT17 half-val split:
+
+```bash
+python3 tools/track.py \
+  -f exps/example/mot/yolox_x_ablation.py \
+  -c pretrained/bytetrack_ablation.pth.tar \
+  -b 1 -d 1 --fp16 --fuse
+```
+
+## MOT17 standard models
+
+Trained on CrowdHuman, MOT17, Cityperson, and ETHZ. Evaluated on MOT17 train.
+
+| Model | MOTA | IDF1 | IDs | FPS |
+|---|---|---|---|---|
+| bytetrack_x_mot17 | 90.0 | 83.3 | 422 | 29.6 |
+| bytetrack_l_mot17 | 88.7 | 80.7 | 460 | 43.7 |
+| bytetrack_m_mot17 | 87.0 | 80.1 | 477 | 54.1 |
+| bytetrack_s_mot17 | 79.2 | 74.3 | 533 | 64.5 |
+
+The `_x`, `_l`, `_m`, and `_s` suffixes correspond to YOLOX-X, YOLOX-L, YOLOX-M, and YOLOX-S detector backbones respectively. Larger models achieve higher accuracy at the cost of inference speed.
+
+Run tracking on MOT17 test set:
+
+```bash
+python3 tools/track.py \
+  -f exps/example/mot/yolox_x_mix_det.py \
+  -c pretrained/bytetrack_x_mot17.pth.tar \
+  -b 1 -d 1 --fp16 --fuse
+python3 tools/interpolation.py
+```
+
+## MOT17 light models
+
+Optimized for constrained environments. Trained on the same data as standard MOT17 models.
+
+| Model | MOTA | IDF1 | IDs | Params | FLOPs |
+|---|---|---|---|---|---|
+| bytetrack_nano_mot17 | 69.0 | 66.3 | 531 | 0.90M | 3.99G |
+| bytetrack_tiny_mot17 | 77.1 | 71.5 | 519 | 5.03M | 24.45G |
+
+<Tip>
+Light models are well-suited for edge deployment or real-time applications where GPU memory is limited.
+</Tip>
+
+## MOT20 model
+
+Trained on CrowdHuman and MOT20. Evaluated on MOT20 train. MOT20 contains denser crowds than MOT17.
+
+| Model | MOTA | IDF1 | IDs | FPS |
+|---|---|---|---|---|
+| bytetrack_x_mot20 | 93.4 | 89.3 | 1057 | 17.5 |
+
+Run tracking on MOT20 test set:
+
+```bash
+python3 tools/track.py \
+  -f exps/example/mot/yolox_x_mix_mot20_ch.py \
+  -c pretrained/bytetrack_x_mot20.pth.tar \
+  -b 1 -d 1 --fp16 --fuse --match_thresh 0.7 --mot20
+python3 tools/interpolation.py
+```
+
+<Note>
+MOT20 uses a higher `--match_thresh` of `0.7` and the `--mot20` flag, which disables score fusing during association. The lower FPS compared to MOT17 models reflects the larger input resolution required for MOT20 sequences.
+</Note>
+
+## Downloading models
+
+Model weights are hosted on Google Drive and Baidu Netdisk. Refer to the [ByteTrack GitHub README](https://github.com/ifzhang/ByteTrack) for the direct download links for each model.
+
+<Steps>
+  <Step title="Download the model file">
+    Follow the Google Drive or Baidu link in the GitHub README for your chosen model.
+  </Step>
+  <Step title="Place the file under pretrained/">
+    ```bash
+    mkdir -p pretrained/
+    mv bytetrack_x_mot17.pth.tar pretrained/
+    ```
+  </Step>
+  <Step title="Run tracking">
+    Pass the checkpoint path via `-c pretrained/<model_name>.pth.tar` when calling `tools/track.py`.
+  </Step>
+</Steps>

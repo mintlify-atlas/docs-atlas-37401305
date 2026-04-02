@@ -1,0 +1,121 @@
+---
+title: 'Applying BYTE to other trackers'
+description: 'Integrate the BYTE association algorithm into existing multi-object trackers.'
+---
+
+BYTE is a general-purpose association method that can be added to any tracker that operates on detection bounding boxes. This guide explains the two-stage approach and shows how to integrate it into popular trackers.
+
+## How BYTE works
+
+Most trackers associate tracklets only with high-confidence detections, discarding low-score boxes entirely. BYTE uses a two-stage approach:
+
+1. **First association** — Match existing tracks against high-score detections (above `track_thresh`) using IoU distance and the Kalman filter prediction.
+2. **Second association** — Take any tracks that were not matched in the first stage and attempt to match them against low-score detections (scores between 0.1 and `track_thresh`). This recovers true objects that received low scores due to occlusion or motion blur.
+
+Detections that are not matched in either stage either initialize new tracks (if above `det_thresh = track_thresh + 0.1`) or are discarded as background.
+
+The core logic lives in `yolox/tracker/byte_tracker.py` in the `BYTETracker.update()` method. To add BYTE to an existing tracker, replace its single-stage association step with this two-stage pattern.
+
+## Tutorials
+
+The `tutorials/` directory contains ready-to-use BYTE integrations for nine trackers:
+
+<CardGroup cols={3}>
+  <Card title="CenterTrack" icon="code" href="https://github.com/ifzhang/ByteTrack/tree/main/tutorials/centertrack">
+    Tracking through object centers with heatmap detection.
+  </Card>
+  <Card title="CSTrack" icon="code" href="https://github.com/ifzhang/ByteTrack/tree/main/tutorials/cstrack">
+    Cross-correlation and scale-aware tracking.
+  </Card>
+  <Card title="CTracker" icon="code" href="https://github.com/ifzhang/ByteTrack/tree/main/tutorials/ctracker">
+    Chained-anchor detection-based tracker.
+  </Card>
+  <Card title="FairMOT" icon="code" href="https://github.com/ifzhang/ByteTrack/tree/main/tutorials/fairmot">
+    Joint detection and re-identification model.
+  </Card>
+  <Card title="JDE" icon="code" href="https://github.com/ifzhang/ByteTrack/tree/main/tutorials/jde">
+    Joint detection and embedding tracker.
+  </Card>
+  <Card title="MOTR" icon="code" href="https://github.com/ifzhang/ByteTrack/tree/main/tutorials/motr">
+    End-to-end transformer-based MOT.
+  </Card>
+  <Card title="QDTrack" icon="code" href="https://github.com/ifzhang/ByteTrack/tree/main/tutorials/qdtrack">
+    Quasi-dense similarity learning for tracking.
+  </Card>
+  <Card title="TraDes" icon="code" href="https://github.com/ifzhang/ByteTrack/tree/main/tutorials/trades">
+    Track-guided detection and re-identification.
+  </Card>
+  <Card title="TransTrack" icon="code" href="https://github.com/ifzhang/ByteTrack/tree/main/tutorials/transtrack">
+    Transformer-based joint detection and tracking.
+  </Card>
+</CardGroup>
+
+Each tutorial directory contains a modified `byte_tracker.py` and `tracker.py` (or equivalent) showing exactly which lines to change.
+
+## SORT, DeepSORT, and MOTDT integrations
+
+ByteTrack ships three drop-in scripts for comparing BYTE against classical trackers on the MOT17 ablation split. These scripts use the same YOLOX detector but swap out the association algorithm:
+
+<CodeGroup>
+
+```bash SORT
+python3 tools/track_sort.py \
+  -f exps/example/mot/yolox_x_ablation.py \
+  -c pretrained/bytetrack_ablation.pth.tar \
+  -b 1 -d 1 --fp16 --fuse
+```
+
+```bash DeepSORT
+python3 tools/track_deepsort.py \
+  -f exps/example/mot/yolox_x_ablation.py \
+  -c pretrained/bytetrack_ablation.pth.tar \
+  -b 1 -d 1 --fp16 --fuse
+```
+
+```bash MOTDT
+python3 tools/track_motdt.py \
+  -f exps/example/mot/yolox_x_ablation.py \
+  -c pretrained/bytetrack_ablation.pth.tar \
+  -b 1 -d 1 --fp16 --fuse
+```
+
+</CodeGroup>
+
+Keeping the detector fixed means differences in MOTA and IDF1 are attributable solely to the association algorithm, not the detector.
+
+## General integration pattern
+
+To integrate BYTE into any tracker:
+
+<Steps>
+  <Step title="Separate detections by score">
+    Split your detector's output into a high-score set (above your confidence threshold) and a low-score set (above a minimum floor such as 0.1 but below the threshold).
+
+    ```python
+    high_dets = dets[dets[:, 4] > track_thresh]
+    low_dets  = dets[(dets[:, 4] > 0.1) & (dets[:, 4] <= track_thresh)]
+    ```
+  </Step>
+  <Step title="Run first association with high-score detections">
+    Associate all active tracks against `high_dets` using your tracker's existing distance metric (IoU, re-ID embeddings, etc.). Record unmatched tracks.
+
+    ```python
+    matches, unmatched_tracks, unmatched_dets = associate(tracks, high_dets)
+    ```
+  </Step>
+  <Step title="Run second association with low-score detections">
+    Take the tracks that were not matched in step 2 and associate them against `low_dets` using IoU distance only (no score fusion). A threshold of 0.5 works well here.
+
+    ```python
+    remaining_tracks = [tracks[i] for i in unmatched_tracks]
+    matches2, lost_tracks, _ = associate(remaining_tracks, low_dets, thresh=0.5)
+    ```
+  </Step>
+  <Step title="Update track states">
+    Mark tracks that were unmatched in both stages as lost. Tracks that remain lost for longer than `track_buffer` frames are removed.
+  </Step>
+</Steps>
+
+<Tip>
+When integrating BYTE into a re-ID tracker (such as DeepSORT or FairMOT), use appearance features only in the first association stage. The second association should rely on IoU distance alone, since low-score detections are often occluded and their appearance embeddings are unreliable.
+</Tip>

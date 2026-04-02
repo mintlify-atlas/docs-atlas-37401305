@@ -1,0 +1,97 @@
+---
+title: 'Training'
+description: 'Train ByteTrack detection models on MOT17, MOT20, and custom datasets.'
+---
+
+ByteTrack uses YOLOX as its detector. Training starts from a COCO-pretrained YOLOX checkpoint and fine-tunes on the mixed tracking datasets.
+
+## Download pretrained YOLOX models
+
+Download the COCO-pretrained YOLOX weights from the [YOLOX model zoo](https://github.com/Megvii-BaseDetection/YOLOX/tree/0.1.0) and place them under `<ByteTrack_HOME>/pretrained/`.
+
+The standard commands below use `yolox_x.pth`. Download the corresponding weight file for whichever model size you intend to train.
+
+## Training commands
+
+### Ablation model
+
+Trains on MOT17 half-train and CrowdHuman, for evaluation on MOT17 half-val. Use this model when comparing against other trackers or tuning hyperparameters.
+
+```bash
+python3 tools/train.py \
+  -f exps/example/mot/yolox_x_ablation.py \
+  -d 8 \
+  -b 48 \
+  --fp16 \
+  -o \
+  -c pretrained/yolox_x.pth
+```
+
+### MOT17 test model
+
+Trains on MOT17 full train set combined with CrowdHuman, Cityperson, and ETHZ. Use this model when submitting results to MOTChallenge.
+
+```bash
+python3 tools/train.py \
+  -f exps/example/mot/yolox_x_mix_det.py \
+  -d 8 \
+  -b 48 \
+  --fp16 \
+  -o \
+  -c pretrained/yolox_x.pth
+```
+
+### MOT20 test model
+
+MOT20 contains very dense, high-resolution scenes. Before training, you must add bounding box clipping operations in the data augmentation pipeline to prevent boxes from extending outside the image boundary.
+
+<Warning>
+Before running the MOT20 training command, add clip operations at the following locations in the source code:
+
+- `yolox/data/data_augment.py` lines 134–135
+- `yolox/data/datasets/mosaicdetection.py` lines 122–125
+- `yolox/data/datasets/mosaicdetection.py` lines 217–225
+- `yolox/utils/boxes.py` lines 115–118
+
+Without these changes, augmented bounding boxes may exceed image dimensions and degrade training.
+</Warning>
+
+```bash
+python3 tools/train.py \
+  -f exps/example/mot/yolox_x_mix_mot20_ch.py \
+  -d 8 \
+  -b 48 \
+  --fp16 \
+  -o \
+  -c pretrained/yolox_x.pth
+```
+
+## CLI flags reference
+
+| Flag | Argument | Description |
+|---|---|---|
+| `-f` | `--exp_file` | Path to the experiment description file (`.py`). |
+| `-d` | `--devices` | Number of GPUs to use for training. |
+| `-b` | `--batch-size` | Total batch size across all devices. |
+| `--fp16` | — | Enable mixed-precision (FP16) training. Recommended for speed and memory. |
+| `-o` | `--occupy` | Pre-allocate GPU memory before training begins. Helps avoid out-of-memory errors mid-run. |
+| `-c` | `--ckpt` | Path to a pretrained or resume checkpoint file. |
+| `--resume` | — | Resume training from the last checkpoint in the output directory. |
+| `-e` | `--start_epoch` | Epoch number to start from when resuming. |
+| `--num_machines` | — | Number of nodes for multi-machine distributed training. |
+| `--machine_rank` | — | Rank of the current node in multi-machine training. |
+
+## Training outputs
+
+All training artifacts are saved under `YOLOX_outputs/<experiment_name>/`:
+
+```
+YOLOX_outputs/
+└── yolox_x_mix_det/
+    ├── best_ckpt.pth.tar      # Best checkpoint by validation metric
+    ├── last_epoch_ckpt.pth.tar
+    ├── train_log.txt
+    └── ...
+```
+
+Pass the checkpoint path to `tools/track.py` with the `-c` flag when evaluating.

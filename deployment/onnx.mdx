@@ -1,0 +1,98 @@
+---
+title: 'ONNX and ONNXRuntime'
+description: 'Export a ByteTrack model to ONNX and run inference with ONNXRuntime in Python.'
+keywords: ['bytetrack', 'onnx', 'onnxruntime', 'export', 'inference', 'cpu']
+---
+
+ONNXRuntime lets you run ByteTrack inference entirely in Python without NVIDIA GPU hardware. On a 96-core Intel Xeon Platinum 8163 CPU, the ONNXRuntime demo achieves approximately **16 FPS**.
+
+## Dependencies
+
+Install the required packages before exporting or running inference:
+
+```bash
+pip install onnx==1.8.1 onnxruntime==1.8.0 onnx-simplifier==0.3.5
+```
+
+<Warning>
+Exact version pins are required. Later versions of these packages may not be compatible with the export script.
+</Warning>
+
+## Export the model to ONNX
+
+Use `tools/export_onnx.py` to convert a PyTorch checkpoint to an ONNX file. The script applies `onnx-simplifier` by default to reduce redundant operations.
+
+```bash
+cd <ByteTrack_HOME>
+python3 tools/export_onnx.py \
+  --output-name bytetrack_s.onnx \
+  -f exps/example/mot/yolox_s_mix_det.py \
+  -c pretrained/bytetrack_s_mot17.pth.tar
+```
+
+This writes `bytetrack_s.onnx` to the current directory.
+
+### Export script arguments
+
+| Argument | Default | Description |
+|---|---|---|
+| `--output-name` | `bytetrack_s.onnx` | Output filename for the ONNX model |
+| `--input` | `images` | Input node name in the ONNX graph |
+| `--output` | `output` | Output node name in the ONNX graph |
+| `-o / --opset` | `11` | ONNX opset version |
+| `--no-onnxsim` | `False` | Skip onnx-simplifier post-processing |
+| `-f / --exp_file` | — | Path to your experiment description file |
+| `-c / --ckpt` | — | Path to the model checkpoint |
+
+<Tip>
+Use `--no-onnxsim` if onnx-simplifier fails validation. The unsimplified model still runs correctly.
+</Tip>
+
+## Run inference with ONNXRuntime
+
+<Steps>
+  <Step title="Navigate to the ONNXRuntime deploy directory">
+    ```bash
+    cd <ByteTrack_HOME>/deploy/ONNXRuntime
+    ```
+  </Step>
+  <Step title="Run the demo script">
+    ```bash
+    python3 onnx_inference.py \
+      -m ../../bytetrack_s.onnx \
+      -i ../../videos/palace.mp4 \
+      -o demo_output \
+      --input_shape 608,1088
+    ```
+  </Step>
+</Steps>
+
+### Inference script arguments
+
+| Argument | Default | Description |
+|---|---|---|
+| `-m / --model` | `../../bytetrack_s.onnx` | Path to the ONNX model file |
+| `-i / --video_path` | `../../videos/palace.mp4` | Path to the input video |
+| `-o / --output_dir` | `demo_output` | Directory to save the output video |
+| `-s / --score_thr` | `0.1` | Detection score threshold |
+| `-n / --nms_thr` | `0.7` | NMS IoU threshold |
+| `--input_shape` | `608,1088` | Model input resolution as `height,width` |
+| `--with_p6` | `False` | Enable if your model uses P6 in FPN/PAN |
+| `--track_thresh` | `0.5` | Tracking confidence threshold |
+| `--track_buffer` | `30` | Frames to keep lost tracks alive |
+| `--match_thresh` | `0.8` | IoU threshold for track-detection matching |
+| `--min-box-area` | `10` | Minimum bounding box area in pixels |
+| `--mot20` | `False` | Enable MOT20 evaluation mode |
+
+### Output
+
+The script writes a tracked video to `demo_output/<input_video_name>`. Tracking results for each frame are stored in memory as `(frame_id, tlwh_list, id_list, score_list)` tuples.
+
+## Input shape
+
+The default input shape `608,1088` matches the `bytetrack_s_mot17` model. For other model variants, set `--input_shape` to match `exp.test_size` from the experiment file:
+
+| Model | Input shape |
+|---|---|
+| bytetrack_s | `608,1088` |
+| bytetrack_m / l / x | `800,1440` |

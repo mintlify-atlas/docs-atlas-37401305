@@ -1,0 +1,240 @@
+---
+title: 'Matching utilities'
+description: 'API reference for the matching module: IoU distance, embedding distance, linear assignment, and score fusing.'
+keywords: ['matching', 'IoU', 'hungarian algorithm', 'linear assignment', 'embedding distance']
+---
+
+The `matching` module provides distance computation and assignment functions used by `BYTETracker` during the association steps. All functions operate on lists of `STrack` objects or numpy arrays.
+
+```python
+from yolox.tracker import matching
+```
+
+## Functions
+
+### linear_assignment
+
+```python
+linear_assignment(cost_matrix, thresh) -> (matches, unmatched_a, unmatched_b)
+```
+
+Solve the linear assignment problem on a cost matrix using the LAPJV algorithm (`lap.lapjv`). Only assignments with cost below `thresh` are accepted.
+
+<ParamField path="cost_matrix" type="ndarray" required>
+  2D float array of shape `(M, N)` where entry `[i, j]` is the cost of assigning track `i` to detection `j`.
+</ParamField>
+
+<ParamField path="thresh" type="float" required>
+  Maximum allowable assignment cost. Pairs exceeding this threshold are discarded.
+</ParamField>
+
+Returns:
+
+<ResponseField name="matches" type="ndarray">
+  Array of shape `(K, 2)` where each row is an `[i, j]` index pair for an accepted match.
+</ResponseField>
+
+<ResponseField name="unmatched_a" type="ndarray">
+  Indices of rows (tracks) that were not matched.
+</ResponseField>
+
+<ResponseField name="unmatched_b" type="ndarray">
+  Indices of columns (detections) that were not matched.
+</ResponseField>
+
+If the cost matrix is empty, returns empty matches and all indices as unmatched.
+
+### iou_distance
+
+```python
+iou_distance(atracks, btracks) -> ndarray
+```
+
+Compute a pairwise IoU-based cost matrix between two lists of tracks. Cost is defined as `1 - IoU`, so lower values mean better spatial overlap.
+
+<ParamField path="atracks" type="list[STrack] | list[ndarray]" required>
+  First set of tracks or raw `tlbr` bounding boxes.
+</ParamField>
+
+<ParamField path="btracks" type="list[STrack] | list[ndarray]" required>
+  Second set of tracks or raw `tlbr` bounding boxes.
+</ParamField>
+
+Returns a cost matrix of shape `(len(atracks), len(btracks))` with values in `[0, 1]`. A value of `0` means perfect overlap; `1` means no overlap.
+
+If either input contains raw numpy arrays instead of `STrack` objects, they are treated directly as `tlbr` bounding boxes.
+
+### v_iou_distance
+
+```python
+v_iou_distance(atracks, btracks) -> ndarray
+```
+
+Variant of `iou_distance` that uses the predicted bounding box (`pred_bbox`) instead of the current `tlbr`. Useful for velocity-aware matching when tracks have been predicted forward.
+
+<ParamField path="atracks" type="list[STrack] | list[ndarray]" required>
+  First set of tracks.
+</ParamField>
+
+<ParamField path="btracks" type="list[STrack] | list[ndarray]" required>
+  Second set of tracks.
+</ParamField>
+
+Returns a cost matrix of shape `(len(atracks), len(btracks))`.
+
+### embedding_distance
+
+```python
+embedding_distance(tracks, detections, metric='cosine') -> ndarray
+```
+
+Compute appearance-based pairwise distances between tracks and detections using feature embeddings. Used in re-identification pipelines.
+
+<ParamField path="tracks" type="list[STrack]" required>
+  Tracks with a `smooth_feat` attribute containing a smoothed appearance embedding vector.
+</ParamField>
+
+<ParamField path="detections" type="list[STrack]" required>
+  Detections with a `curr_feat` attribute containing a raw appearance embedding vector.
+</ParamField>
+
+<ParamField path="metric" type="string" default="cosine">
+  Distance metric for `scipy.spatial.distance.cdist`. Common values: `'cosine'`, `'euclidean'`.
+</ParamField>
+
+Returns a cost matrix of shape `(len(tracks), len(detections))`. Values are clipped to `>= 0`.
+
+<Note>
+`embedding_distance` requires appearance features to be populated on each track. The standard `BYTETracker` implementation does not populate appearance features and relies solely on IoU-based matching.
+</Note>
+
+### fuse_score
+
+```python
+fuse_score(cost_matrix, detections) -> ndarray
+```
+
+Reduce the IoU cost matrix by incorporating detection confidence scores. The fused cost is:
+
+```
+fuse_cost = 1 - (iou_sim * det_score)
+```
+
+where `iou_sim = 1 - cost_matrix`. Higher-confidence detections receive lower fused cost, making them preferentially matched.
+
+<ParamField path="cost_matrix" type="ndarray" required>
+  IoU cost matrix of shape `(M, N)`, typically the output of `iou_distance`.
+</ParamField>
+
+<ParamField path="detections" type="list[STrack]" required>
+  List of N detection `STrack` objects. The `.score` attribute is read from each.
+</ParamField>
+
+Returns the fused cost matrix of the same shape. Used in the first and unconfirmed association stages when `args.mot20` is `False`.
+
+### fuse_motion
+
+```python
+fuse_motion(kf, cost_matrix, tracks, detections, only_position=False, lambda_=0.98) -> ndarray
+```
+
+Combine IoU cost with Mahalanobis gating distance from the Kalman filter. Assignments where the Mahalanobis distance exceeds the chi-square gating threshold are set to infinity. The remaining costs are blended:
+
+```
+cost = lambda_ * iou_cost + (1 - lambda_) * mahalanobis_distance
+```
+
+<ParamField path="kf" type="KalmanFilter" required>
+  The `KalmanFilter` instance used to compute gating distances.
+</ParamField>
+
+<ParamField path="cost_matrix" type="ndarray" required>
+  IoU cost matrix of shape `(M, N)`.
+</ParamField>
+
+<ParamField path="tracks" type="list[STrack]" required>
+  M tracks with initialized Kalman filter state.
+</ParamField>
+
+<ParamField path="detections" type="list[STrack]" required>
+  N detections to match against.
+</ParamField>
+
+<ParamField path="only_position" type="boolean" default="false">
+  If `True`, gating uses only `(x, y)` components (2 DoF). If `False`, uses full `xyah` measurement (4 DoF).
+</ParamField>
+
+<ParamField path="lambda_" type="float" default="0.98">
+  Blending weight. Values near `1.0` favor IoU; lower values give more weight to the Mahalanobis distance.
+</ParamField>
+
+### gate_cost_matrix
+
+```python
+gate_cost_matrix(kf, cost_matrix, tracks, detections, only_position=False) -> ndarray
+```
+
+Apply Kalman filter gating to an existing cost matrix. Entries where the Mahalanobis distance exceeds the 95th percentile chi-square threshold are set to `np.inf`, making them ineligible for assignment.
+
+<ParamField path="kf" type="KalmanFilter" required>
+  The `KalmanFilter` instance.
+</ParamField>
+
+<ParamField path="cost_matrix" type="ndarray" required>
+  Cost matrix of shape `(M, N)`.
+</ParamField>
+
+<ParamField path="tracks" type="list[STrack]" required>
+  M tracks with initialized Kalman filter state.
+</ParamField>
+
+<ParamField path="detections" type="list[STrack]" required>
+  N detections.
+</ParamField>
+
+<ParamField path="only_position" type="boolean" default="false">
+  Use position-only (2 DoF) or full measurement (4 DoF) gating.
+</ParamField>
+
+### merge_matches
+
+```python
+merge_matches(m1, m2, shape) -> (match, unmatched_O, unmatched_Q)
+```
+
+Compose two match sets into a single transitive match. Given matches `m1: O→P` and `m2: P→Q`, returns the composed matches `O→Q`, along with unmatched O and Q indices.
+
+<ParamField path="m1" type="list[tuple]" required>
+  List of `(i, j)` pairs mapping from set O to set P.
+</ParamField>
+
+<ParamField path="m2" type="list[tuple]" required>
+  List of `(j, k)` pairs mapping from set P to set Q.
+</ParamField>
+
+<ParamField path="shape" type="tuple[int, int, int]" required>
+  Sizes `(O, P, Q)` of the three sets.
+</ParamField>
+
+## Example
+
+```python
+import numpy as np
+from yolox.tracker import matching
+
+# Build dummy track and detection bounding boxes (tlbr format)
+atracks_tlbr = [np.array([10, 20, 50, 80]), np.array([100, 150, 200, 300])]
+btracks_tlbr = [np.array([12, 22, 52, 82]), np.array([300, 400, 400, 500])]
+
+# Compute IoU cost matrix
+cost_matrix = matching.iou_distance(atracks_tlbr, btracks_tlbr)
+print(cost_matrix)
+# [[~0.04, 1.0],
+#  [1.0,   ~0.04]]
+
+# Run linear assignment
+matches, unmatched_a, unmatched_b = matching.linear_assignment(cost_matrix, thresh=0.5)
+print(matches)        # [[0, 0], [1, 1]]
+print(unmatched_a)    # []
+print(unmatched_b)    # []
+```

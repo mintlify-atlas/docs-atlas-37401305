@@ -1,0 +1,143 @@
+---
+title: 'Data preparation'
+description: 'Download and convert datasets for training ByteTrack models.'
+---
+
+ByteTrack supports training on a combination of MOT17, MOT20, CrowdHuman, Cityperson, and ETHZ datasets. This guide walks through downloading each dataset, arranging it under the expected directory structure, converting annotations to COCO format, and mixing datasets for training.
+
+## Download datasets
+
+Download the following datasets and place them under `<ByteTrack_HOME>/datasets/`:
+
+<CardGroup cols={2}>
+  <Card title="MOT17" icon="database" href="https://motchallenge.net/">
+    Multi-Object Tracking benchmark. Download train and test splits.
+  </Card>
+  <Card title="MOT20" icon="database" href="https://motchallenge.net/">
+    Densely crowded tracking benchmark. Download train and test splits.
+  </Card>
+  <Card title="CrowdHuman" icon="database" href="https://www.crowdhuman.org/">
+    Large-scale human detection dataset. Download train and val splits.
+  </Card>
+  <Card title="Cityperson & ETHZ" icon="database" href="https://github.com/Zhongdao/Towards-Realtime-MOT/blob/master/DATASET_ZOO.md">
+    Pedestrian detection datasets from the JDE dataset zoo.
+  </Card>
+</CardGroup>
+
+## Directory structure
+
+After downloading, arrange all datasets under `datasets/` as follows:
+
+```
+datasets/
+   ├── mot/
+   │   ├── train/
+   │   └── test/
+   ├── crowdhuman/
+   │   ├── Crowdhuman_train/
+   │   ├── Crowdhuman_val/
+   │   ├── annotation_train.odgt
+   │   └── annotation_val.odgt
+   ├── MOT20/
+   │   ├── train/
+   │   └── test/
+   ├── Cityscapes/
+   │   ├── images/
+   │   └── labels_with_ids/
+   └── ETHZ/
+       ├── eth01/
+       ├── ...
+       └── eth07/
+```
+
+<Note>
+The MOT17 data goes under `datasets/mot/` (lowercase), while MOT20 goes under `datasets/MOT20/` (uppercase). Make sure to match the exact directory names.
+</Note>
+
+## Convert to COCO format
+
+Each dataset must be converted to COCO annotation format before training. Run the following conversion scripts from `<ByteTrack_HOME>`:
+
+```bash
+python3 tools/convert_mot17_to_coco.py
+python3 tools/convert_mot20_to_coco.py
+python3 tools/convert_crowdhuman_to_coco.py
+python3 tools/convert_cityperson_to_coco.py
+python3 tools/convert_ethz_to_coco.py
+```
+
+The MOT17 conversion script (`convert_mot17_to_coco.py`) processes four splits: `train_half`, `val_half`, `train`, and `test`. The half-splits are used for ablation experiments where you evaluate on the held-out `val_half` portion.
+
+## Create data folders and symlinks
+
+Before mixing datasets, you need to create the combined data directories and symlink each source dataset into them. The required commands are embedded as comments at the top of each mix script.
+
+<Steps>
+  <Step title="Set up the ablation mix directory (MOT17 half + CrowdHuman)">
+    ```bash
+    cd datasets
+    mkdir -p mix_mot_ch/annotations
+    cp mot/annotations/val_half.json mix_mot_ch/annotations/val_half.json
+    cp mot/annotations/test.json mix_mot_ch/annotations/test.json
+    cd mix_mot_ch
+    ln -s ../mot/train mot_train
+    ln -s ../crowdhuman/CrowdHuman_train crowdhuman_train
+    ln -s ../crowdhuman/CrowdHuman_val crowdhuman_val
+    cd ..
+    ```
+  </Step>
+  <Step title="Set up the MOT17 test mix directory (MOT17 + CrowdHuman + Cityperson + ETHZ)">
+    ```bash
+    cd datasets
+    mkdir -p mix_det/annotations
+    cp mot/annotations/val_half.json mix_det/annotations/val_half.json
+    cp mot/annotations/test.json mix_det/annotations/test.json
+    cd mix_det
+    ln -s ../mot/train mot_train
+    ln -s ../crowdhuman/CrowdHuman_train crowdhuman_train
+    ln -s ../crowdhuman/CrowdHuman_val crowdhuman_val
+    ln -s ../Cityscapes cp_train
+    ln -s ../ETHZ ethz_train
+    cd ..
+    ```
+  </Step>
+  <Step title="Set up the MOT20 test mix directory (MOT20 + CrowdHuman)">
+    ```bash
+    cd datasets
+    mkdir -p mix_mot20_ch/annotations
+    cp MOT20/annotations/val_half.json mix_mot20_ch/annotations/val_half.json
+    cp MOT20/annotations/test.json mix_mot20_ch/annotations/test.json
+    cd mix_mot20_ch
+    ln -s ../MOT20/train mot20_train
+    ln -s ../crowdhuman/CrowdHuman_train crowdhuman_train
+    ln -s ../crowdhuman/CrowdHuman_val crowdhuman_val
+    cd ..
+    ```
+  </Step>
+</Steps>
+
+## Mix training data
+
+Once the directories and symlinks are in place, generate the merged annotation JSON files:
+
+```bash
+python3 tools/mix_data_ablation.py
+python3 tools/mix_data_test_mot17.py
+python3 tools/mix_data_test_mot20.py
+```
+
+<Tip>
+Each script produces a single `train.json` that merges image and annotation records from all constituent datasets, with ID offsets applied to avoid collisions.
+</Tip>
+
+The three mix scripts produce different training sets:
+
+| Script | Output | Datasets included | Use case |
+|---|---|---|---|
+| `mix_data_ablation.py` | `datasets/mix_mot_ch/annotations/train.json` | MOT17 half-train + CrowdHuman train/val | Ablation studies |
+| `mix_data_test_mot17.py` | `datasets/mix_det/annotations/train.json` | MOT17 train + CrowdHuman + Cityperson + ETHZ | MOT17 test submission |
+| `mix_data_test_mot20.py` | `datasets/mix_mot20_ch/annotations/train.json` | MOT20 train + CrowdHuman train/val | MOT20 test submission |
+
+<Warning>
+The ablation model uses `train_half.json` (half of MOT17 training data), keeping `val_half.json` for evaluation. The MOT17 test model uses the full `train.json` (all of MOT17 training data). Using the wrong split will contaminate your validation results.
+</Warning>

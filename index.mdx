@@ -1,97 +1,89 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "ByteTrack"
+description: "Simple, fast, and strong multi-object tracking by associating every detection box."
 ---
 
-## Setting up
+ByteTrack is a state-of-the-art multi-object tracker that achieves top performance on MOT17 and MOT20 benchmarks by introducing the **BYTE algorithm** — a two-stage association strategy that tracks both high and low confidence detections to recover occluded objects and reduce identity switches.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install ByteTrack and its dependencies on your machine or via Docker.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run your first tracking job in minutes using pretrained models.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="BYTE Algorithm" icon="brain" href="/concepts/byte-algorithm">
+    Understand how BYTE associates every detection box to reduce missed objects.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Model Zoo" icon="database" href="/reference/model-zoo">
+    Download pretrained models for MOT17, MOT20, and ablation experiments.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Why ByteTrack?
 
-Everything you need to create world-class documentation.
+Most trackers discard low-confidence detections. ByteTrack keeps them — using their similarity to existing tracklets to recover true objects while filtering out background noise. The result: fewer missed objects, fewer fragmented trajectories, and fewer identity switches.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={3}>
+  <Card title="80.3 MOTA" icon="chart-line">
+    State-of-the-art score on MOT17 test set at 30 FPS on a single V100.
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="77.8 MOTA" icon="chart-bar">
+    Top performance on MOT20 with dense crowd scenarios.
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Any Detector" icon="plug">
+    Works with any detection backbone — not tied to YOLOX.
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+</CardGroup>
 
-## Need inspiration?
+## Get started
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Install ByteTrack">
+    Clone the repo and install dependencies:
+    ```bash
+    git clone https://github.com/FoundationVision/ByteTrack.git
+    cd ByteTrack
+    pip3 install -r requirements.txt
+    python3 setup.py develop
+    ```
+  </Step>
+  <Step title="Download a pretrained model">
+    Get a pretrained checkpoint from the [Model Zoo](/reference/model-zoo) and place it under `pretrained/`.
+  </Step>
+  <Step title="Run tracking">
+    Track objects in a video with a single command:
+    ```bash
+    python3 tools/demo_track.py video \
+      -f exps/example/mot/yolox_x_mix_det.py \
+      -c pretrained/bytetrack_x_mot17.pth.tar \
+      --fp16 --fuse --save_result
+    ```
+  </Step>
+  <Step title="Evaluate on MOT17">
+    Run the full evaluation pipeline and submit results to MOTChallenge:
+    ```bash
+    python3 tools/track.py \
+      -f exps/example/mot/yolox_x_mix_det.py \
+      -c pretrained/bytetrack_x_mot17.pth.tar \
+      -b 1 -d 1 --fp16 --fuse
+    ```
+  </Step>
+</Steps>
+
+## Explore the docs
+
+<CardGroup cols={2}>
+  <Card title="Training guide" icon="graduation-cap" href="/guides/training">
+    Train ByteTrack on MOT17, MOT20, or your own dataset.
+  </Card>
+  <Card title="Custom datasets" icon="folder-open" href="/guides/custom-datasets">
+    Prepare and train on your own video data in COCO format.
+  </Card>
+  <Card title="Deployment" icon="server" href="/deployment/overview">
+    Export to ONNX, TensorRT, ncnn, or DeepStream for production.
+  </Card>
+  <Card title="Apply BYTE to other trackers" icon="shuffle" href="/guides/other-trackers">
+    Integrate the BYTE algorithm into SORT, DeepSORT, MOTDT, and more.
+  </Card>
+</CardGroup>

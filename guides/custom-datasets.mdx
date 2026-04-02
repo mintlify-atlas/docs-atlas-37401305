@@ -1,0 +1,160 @@
+---
+title: 'Custom datasets'
+description: 'Train and run ByteTrack on your own data.'
+---
+
+ByteTrack can be trained on any pedestrian or multi-object dataset. This guide covers converting your data to COCO format, creating an experiment configuration file, and using the `BYTETracker` API directly with any detector.
+
+## Prepare your dataset in COCO format
+
+ByteTrack expects annotations in COCO JSON format with an additional `track_id` field on each annotation entry. Use `tools/convert_mot17_to_coco.py` as a reference implementation.
+
+The key fields per annotation are:
+
+```python
+{
+    "id": int,                # unique annotation id
+    "category_id": int,       # 1 for pedestrian
+    "image_id": int,          # corresponding image id
+    "track_id": int,          # persistent object identity across frames
+    "bbox": [x, y, w, h],    # bounding box in COCO format
+    "conf": float,            # annotation confidence
+    "iscrowd": 0,
+    "area": float             # bbox width * height
+}
+```
+
+The conversion script also splits videos into `train_half` and `val_half` splits by dividing each sequence at the midpoint. Replicate this pattern so you can evaluate on held-out frames during development.
+
+## Create an experiment file
+
+Each dataset requires an experiment file (Exp file) that defines model architecture, data loading, and training hyperparameters. Use `exps/example/mot/yolox_x_ch.py` as your starting point — it is the simplest example, training on CrowdHuman only.
+
+Copy and modify the file for your dataset:
+
+```bash
+cp exps/example/mot/yolox_x_ch.py exps/example/mot/yolox_x_custom.py
+```
+
+At minimum, update `get_data_loader()` and `get_eval_loader()` to point at your dataset directory:
+
+```python
+def get_data_loader(self, batch_size, is_distributed, no_aug=False):
+    from yolox.data import (
+        MOTDataset, TrainTransform, YoloBatchSampler,
+        DataLoader, InfiniteSampler, MosaicDetection,
+    )
+
+    dataset = MOTDataset(
+        data_dir=os.path.join(get_yolox_datadir(), "your_dataset"),  # <-- update this
+        json_file=self.train_ann,
+        name='',
+        img_size=self.input_size,
+        preproc=TrainTransform(
+            rgb_means=(0.485, 0.456, 0.406),
+            std=(0.229, 0.224, 0.225),
+            max_labels=500,
+        ),
+    )
+    # ... rest of loader setup
+
+def get_eval_loader(self, batch_size, is_distributed, testdev=False):
+    from yolox.data import MOTDataset, ValTransform
+
+    valdataset = MOTDataset(
+        data_dir=os.path.join(get_yolox_datadir(), "your_dataset"),  # <-- update this
+        json_file=self.val_ann,
+        img_size=self.test_size,
+        name='train',
+        preproc=ValTransform(
+            rgb_means=(0.485, 0.456, 0.406),
+            std=(0.229, 0.224, 0.225),
+        ),
+    )
+    # ... rest of loader setup
+```
+
+Other Exp fields you will likely want to adjust:
+
+| Field | Description |
+|---|---|
+| `self.num_classes` | Number of object categories (set to `1` for single-class tracking). |
+| `self.input_size` | Training input resolution as `(height, width)`. |
+| `self.test_size` | Evaluation input resolution as `(height, width)`. |
+| `self.max_epoch` | Total training epochs. |
+| `self.train_ann` | Filename of the training annotation JSON. |
+| `self.val_ann` | Filename of the validation annotation JSON. |
+
+## Train on your dataset
+
+```bash
+python3 tools/train.py \
+  -f exps/example/mot/yolox_x_custom.py \
+  -d 8 \
+  -b 48 \
+  --fp16 \
+  -o \
+  -c pretrained/yolox_x.pth
+```
+
+## Use BYTETracker with any detector
+
+You do not need to use the YOLOX training pipeline to use the BYTE association algorithm. `BYTETracker` accepts detection results from any detector.
+
+```python
+from yolox.tracker.byte_tracker import BYTETracker
+
+# args must have: track_thresh, track_buffer, match_thresh, mot20
+tracker = BYTETracker(args)
+
+for image in images:
+    dets = detector(image)  # shape: (N, 5) as [x1, y1, x2, y2, score]
+    online_targets = tracker.update(dets, info_imgs, img_size)
+```
+
+`tracker.update()` takes three arguments:
+
+| Argument | Type | Description |
+|---|---|---|
+| `output_results` | `np.ndarray` | Detection array of shape `(N, 5)` with columns `[x1, y1, x2, y2, score]`, or `(N, 6)` with `[x1, y1, x2, y2, obj_conf, cls_conf]`. |
+| `info_imgs` | `list[int, int]` | Original image dimensions as `[height, width]`. |
+| `img_size` | `tuple[int, int]` | The model's input size as `(height, width)`, used to rescale boxes back to original coordinates. |
+
+`tracker.update()` returns a list of active `STrack` objects. Each `STrack` exposes:
+
+| Attribute | Type | Description |
+|---|---|---|
+| `tlwh` | `np.ndarray` | Bounding box as `[top-left x, top-left y, width, height]`. |
+| `track_id` | `int` | Persistent integer identity for this object across frames. |
+| `score` | `float` | Detection confidence score from the most recent update. |
+
+A minimal tracking loop:
+
+```python
+from yolox.tracker.byte_tracker import BYTETracker
+import argparse
+
+args = argparse.Namespace(
+    track_thresh=0.5,
+    track_buffer=30,
+    match_thresh=0.8,
+    mot20=False,
+)
+
+tracker = BYTETracker(args, frame_rate=30)
+
+for frame in video_frames:
+    dets = my_detector(frame)  # (N, 5): x1, y1, x2, y2, score
+    h, w = frame.shape[:2]
+    online_targets = tracker.update(dets, [h, w], (h, w))
+
+    for t in online_targets:
+        x, y, bw, bh = t.tlwh
+        print(f"ID {t.track_id}: box=({x:.1f}, {y:.1f}, {bw:.1f}, {bh:.1f}), score={t.score:.2f}")
+```
+
+<Note>
+If your detector outputs a different format (e.g., `[x1, y1, x2, y2, cls_score, obj_score]`), you may need to adjust the score computation at the top of `BYTETracker.update()` in `yolox/tracker/byte_tracker.py`. The method already handles both 5-column and 6-column inputs.
+</Note>
+
+For a complete reference on how detection results are passed through the evaluator pipeline, see `yolox/evaluators/mot_evaluator.py`.

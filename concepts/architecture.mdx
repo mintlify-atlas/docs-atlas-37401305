@@ -1,0 +1,146 @@
+---
+title: "Architecture"
+description: "How ByteTrack's detection backbone, tracker, and Kalman filter work together."
+---
+
+ByteTrack combines a **YOLOX object detector** with the **BYTETracker** association module and a **Kalman filter** for motion prediction. Each component is independent — you can swap the detector for any model that produces bounding boxes and confidence scores.
+
+## System overview
+
+```
+Video frames
+     │
+     ▼
+┌─────────────┐
+│   YOLOX     │  Detection backbone (nano / tiny / s / m / l / x)
+│  Detector   │  Outputs: [x1, y1, x2, y2, obj_conf, cls_conf]
+└──────┬──────┘
+       │  raw detections (N × 6)
+       ▼
+┌─────────────────────────────────────┐
+│            BYTETracker              │
+│                                     │
+│  High-score dets ──► Stage 1 assoc  │  IoU + Hungarian
+│  Low-score dets  ──► Stage 2 assoc  │  IoU only
+│  Unmatched       ──► New tracks     │
+│                                     │
+│  Kalman filter: predict positions   │
+└──────┬──────────────────────────────┘
+       │  active STrack list
+       ▼
+  Tracking results: [track_id, x1, y1, x2, y2, score]
+```
+
+## Detection backbone: YOLOX
+
+ByteTrack uses [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) as its detector. Multiple model sizes are available, trading off speed against accuracy:
+
+| Model size | Parameters | FLOPs | Use case |
+|-----------|------------|-------|---------|
+| nano | 0.90M | 3.99G | Edge / mobile |
+| tiny | 5.03M | 24.45G | Lightweight |
+| s | ~9M | ~26G | Balanced |
+| m | ~25M | ~74G | Mid-range |
+| l | ~54M | ~155G | High accuracy |
+| x | ~99M | ~281G | State-of-the-art |
+
+The detector head produces per-anchor outputs of shape `(N, 6)`: `[x1, y1, x2, y2, obj_confidence, class_confidence]`. BYTETracker fuses these two confidence values:
+
+```python
+scores = output_results[:, 4] * output_results[:, 5]
+bboxes = output_results[:, :4]  # x1y1x2y2
+```
+
+For detectors that output `(N, 5)` directly (box + single score), ByteTrack handles that path too:
+
+```python
+if output_results.shape[1] == 5:
+    scores = output_results[:, 4]
+    bboxes = output_results[:, :4]
+```
+
+## Track state machine
+
+Each tracklet (`STrack`) moves through a state machine managed by `BaseTrack`:
+
+```python
+class TrackState(object):
+    New     = 0  # just created, not yet confirmed
+    Tracked = 1  # actively matched in recent frame
+    Lost    = 2  # unmatched, kept in buffer
+    Removed = 3  # expired, will not be revived
+```
+
+State transitions:
+
+```
+New ──► Tracked ──► Lost ──► Removed
+         ▲   │        │
+         └───┘        │  (re-activated if matched again)
+         update        └──► Tracked (re_activate)
+```
+
+- A new detection starts as `New` and becomes `Tracked` after being matched for the first time (or immediately on frame 1).
+- Unmatched tracked objects become `Lost` and are kept in `lost_stracks` for up to `track_buffer` frames.
+- Lost objects that match again call `re_activate()` and return to `Tracked`.
+- Objects lost for longer than `max_time_lost` are marked `Removed`.
+
+## Kalman filter: motion prediction
+
+ByteTrack uses an **8-dimensional constant-velocity Kalman filter** to predict where each tracklet will be in the next frame:
+
+**State vector**: `[cx, cy, a, h, vcx, vcy, va, vh]`
+- `cx, cy` — bounding box center coordinates
+- `a` — aspect ratio (width / height)
+- `h` — height
+- `vcx, vcy, va, vh` — corresponding velocities
+
+Before each association step, all tracklets are projected forward one frame:
+
+```python
+STrack.multi_predict(strack_pool)
+```
+
+This vectorized call updates all tracklet means and covariances in a single NumPy operation, making it efficient even with hundreds of tracks.
+
+## Track management pools
+
+BYTETracker maintains three lists:
+
+| List | Contents | Max size |
+|------|---------|---------|
+| `tracked_stracks` | Currently active tracks | Unbounded |
+| `lost_stracks` | Recently lost, buffered for recovery | Bounded by `track_buffer` frames |
+| `removed_stracks` | Expired, cleaned up each frame | Cleared each frame |
+
+After association, the lists are merged and de-duplicated:
+
+```python
+self.tracked_stracks, self.lost_stracks = remove_duplicate_stracks(
+    self.tracked_stracks, self.lost_stracks
+)
+```
+
+Duplicate removal uses IoU: if two tracks overlap significantly (IoU > 0.85), the shorter-lived one is discarded.
+
+## Experiment configuration (Exp files)
+
+Training and evaluation are controlled by **Exp files** — Python classes in `exps/`. Each Exp subclasses `yolox.exp.Exp` and defines:
+
+- `get_model()` — returns the YOLOX model
+- `get_data_loader()` — returns the training data loader
+- `get_eval_loader()` — returns the evaluation data loader
+- `get_evaluator()` — returns the MOT evaluator
+
+Standard experiment files live under `exps/example/mot/`:
+
+| File | Purpose |
+|------|---------|
+| `yolox_x_ablation.py` | MOT17 half-train + CrowdHuman (ablation) |
+| `yolox_x_mix_det.py` | MOT17 full test model |
+| `yolox_x_mix_mot20_ch.py` | MOT20 test model |
+| `yolox_x_ch.py` | CrowdHuman only (custom dataset reference) |
+
+<Tip>
+When training on a custom dataset, copy one of the existing Exp files and override `get_data_loader()` and `get_eval_loader()` with your dataset paths. See the [custom datasets guide](/guides/custom-datasets) for details.
+</Tip>

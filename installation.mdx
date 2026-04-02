@@ -1,0 +1,109 @@
+---
+title: "Installation"
+description: "Install ByteTrack on your host machine or using Docker."
+keywords: ["bytetrack", "installation", "setup", "docker", "requirements"]
+---
+
+<Warning>
+  ByteTrack requires a CUDA-capable GPU. CPU-only environments are supported for inference via `--device cpu`, but training requires a GPU.
+</Warning>
+
+<Note>
+  Python 3.6 or later is required. The `setup.py` build step compiles C++ extensions, so `gcc`/`g++` and `cmake` must be available on your host.
+</Note>
+
+## Requirements
+
+The following packages are installed from `requirements.txt`:
+
+| Package | Version |
+|---------|---------|
+| torch | >=1.7 |
+| torchvision | >=0.10.0 |
+| opencv-python | latest |
+| numpy | latest |
+| loguru | latest |
+| scikit-image | latest |
+| tqdm | latest |
+| Pillow | latest |
+| thop | latest |
+| ninja | latest |
+| tabulate | latest |
+| tensorboard | latest |
+| lap | latest |
+| motmetrics | latest |
+| filterpy | latest |
+| h5py | latest |
+| onnx | 1.8.1 |
+| onnxruntime | 1.8.0 |
+| onnx-simplifier | 0.3.5 |
+
+## Option 1: Host machine
+
+<Steps>
+  <Step title="Clone and install ByteTrack">
+    Clone the repository and install the Python dependencies, then build the C++ extensions with `setup.py develop`.
+
+    ```bash
+    git clone https://github.com/ifzhang/ByteTrack.git
+    cd ByteTrack
+    pip3 install -r requirements.txt
+    python3 setup.py develop
+    ```
+  </Step>
+  <Step title="Install pycocotools">
+    Install Cython first, then build `pycocotools` directly from the COCO API source.
+
+    ```bash
+    pip3 install cython
+    pip3 install 'git+https://github.com/cocodataset/cocoapi.git#subdirectory=PythonAPI'
+    ```
+  </Step>
+  <Step title="Install cython_bbox">
+    Install the bounding box utility used by the tracker.
+
+    ```bash
+    pip3 install cython_bbox
+    ```
+  </Step>
+</Steps>
+
+## Option 2: Docker
+
+The provided Dockerfile builds from `nvcr.io/nvidia/tensorrt:21.09-py3` and installs all dependencies automatically, including `torch2trt` for TensorRT deployment.
+
+<Steps>
+  <Step title="Build the image">
+    ```bash
+    docker build -t bytetrack:latest .
+    ```
+  </Step>
+  <Step title="Run the container">
+    The example below mounts your local `pretrained/`, `datasets/`, and `YOLOX_outputs/` directories into the container, and forwards X11 for display output.
+
+    ```bash
+    mkdir -p pretrained && \
+    mkdir -p YOLOX_outputs && \
+    xhost +local: && \
+    docker run --gpus all -it --rm \
+      -v $PWD/pretrained:/workspace/ByteTrack/pretrained \
+      -v $PWD/datasets:/workspace/ByteTrack/datasets \
+      -v $PWD/YOLOX_outputs:/workspace/ByteTrack/YOLOX_outputs \
+      -v /tmp/.X11-unix/:/tmp/.X11-unix:rw \
+      --device /dev/video0:/dev/video0:mwr \
+      --net=host \
+      -e XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR \
+      -e DISPLAY=$DISPLAY \
+      --privileged \
+      bytetrack:latest
+    ```
+
+    <Tip>
+      The `-v $PWD/pretrained:/workspace/ByteTrack/pretrained` mount lets you drop pretrained model weights into your local `pretrained/` directory and have them immediately available inside the container without rebuilding the image.
+    </Tip>
+  </Step>
+</Steps>
+
+<Note>
+  The Docker image pins `torch==1.9.1+cu111` and `torchvision==0.10.1+cu111` for compatibility with the TensorRT 21.09 base image. If you are building for a different CUDA version, update these version pins in `requirements.txt` before running `docker build`.
+</Note>

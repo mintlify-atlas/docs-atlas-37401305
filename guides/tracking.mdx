@@ -1,0 +1,150 @@
+---
+title: 'Tracking'
+description: 'Evaluate ByteTrack on MOT benchmarks and run tracking on video or webcam.'
+---
+
+This guide covers running ByteTrack evaluation on the MOT17 and MOT20 benchmarks, applying linear interpolation to post-process results, and running live demos on video files or a webcam.
+
+## Evaluate on MOT17 half-val
+
+Use this command to evaluate the ablation model on the MOT17 half-val split. This requires the data preparation steps from [Data preparation](/guides/data-preparation) to have been completed.
+
+```bash
+python3 tools/track.py \
+  -f exps/example/mot/yolox_x_ablation.py \
+  -c pretrained/bytetrack_ablation.pth.tar \
+  -b 1 \
+  -d 1 \
+  --fp16 \
+  --fuse
+```
+
+This produces 76.6 MOTA with the pretrained ablation model.
+
+## Test on MOT17
+
+Run ByteTrack on the full MOT17 test set, then apply disconnected tracklet interpolation (DTI) before submitting results.
+
+```bash
+python3 tools/track.py \
+  -f exps/example/mot/yolox_x_mix_det.py \
+  -c pretrained/bytetrack_x_mot17.pth.tar \
+  -b 1 \
+  -d 1 \
+  --fp16 \
+  --fuse
+python3 tools/interpolation.py
+```
+
+Submit the resulting `.txt` files under `YOLOX_outputs/yolox_x_mix_det/track_results_dti/` to the [MOTChallenge](https://motchallenge.net/) website. This achieves 79+ MOTA.
+
+<Tip>
+For 80+ MOTA, tune the test image size and the high-score detection threshold independently for each sequence.
+</Tip>
+
+## Test on MOT20
+
+MOT20 uses different input resolutions for different sequences. The experiment file `yolox_x_mix_mot20_ch.py` uses 1600×896 for MOT20-04 and MOT20-07, and 1920×736 for MOT20-06 and MOT20-08. You can edit these sizes directly in the experiment file.
+
+Run ByteTrack with the MOT20-specific flags:
+
+```bash
+python3 tools/track.py \
+  -f exps/example/mot/yolox_x_mix_mot20_ch.py \
+  -c pretrained/bytetrack_x_mot20.pth.tar \
+  -b 1 \
+  -d 1 \
+  --fp16 \
+  --fuse \
+  --match_thresh 0.7 \
+  --mot20
+python3 tools/interpolation.py
+```
+
+<Note>
+The `--mot20` flag disables score fusion in the IoU distance matrix, which improves performance on the densely crowded MOT20 sequences. The `--match_thresh 0.7` value is lower than the default (0.9) to accommodate tighter crowds.
+</Note>
+
+Submit the resulting files to MOTChallenge to achieve 77+ MOTA.
+
+## Run a demo
+
+### On a video file
+
+```bash
+python3 tools/demo_track.py video \
+  -f exps/example/mot/yolox_x_mix_det.py \
+  -c pretrained/bytetrack_x_mot17.pth.tar \
+  --fp16 \
+  --fuse \
+  --save_result
+```
+
+The `--path` flag defaults to `./videos/palace.mp4`. To use a different video:
+
+```bash
+python3 tools/demo_track.py video \
+  -f exps/example/mot/yolox_x_mix_det.py \
+  -c pretrained/bytetrack_x_mot17.pth.tar \
+  --path /path/to/your/video.mp4 \
+  --fp16 \
+  --fuse \
+  --save_result
+```
+
+### On a webcam
+
+```bash
+python3 tools/demo_track.py webcam \
+  -f exps/example/mot/yolox_x_mix_det.py \
+  -c pretrained/bytetrack_x_mot17.pth.tar \
+  --fp16 \
+  --fuse \
+  --camid 0
+```
+
+`--camid` selects the camera device index (default: 0).
+
+Results are saved under `YOLOX_outputs/<experiment_name>/track_vis/` when `--save_result` is passed.
+
+## Tracking parameters
+
+| Parameter | Default (track.py) | Default (demo_track.py) | Description |
+|---|---|---|---|
+| `--track_thresh` | `0.6` | `0.5` | Confidence threshold for high-score detections. Detections above this threshold are used in the first association step. |
+| `--track_buffer` | `30` | `30` | Number of frames to keep a lost track before removing it. |
+| `--match_thresh` | `0.9` | `0.8` | IoU threshold for the first-stage association between tracks and high-score detections. |
+| `--min-box-area` / `--min_box_area` | `100` | `10` | Minimum bounding box area (pixels²). Boxes smaller than this are discarded. (`track.py` uses hyphen; `demo_track.py` uses underscore.) |
+| `--mot20` | `False` | `False` | Disables score fusion in IoU distance. Set this flag when testing on MOT20. |
+| `--aspect_ratio_thresh` | — | `1.6` | Filters out detections whose width/height ratio exceeds this value (demo only). |
+
+## Compare against other trackers
+
+To benchmark BYTE's association improvement against simpler trackers, run the corresponding scripts on the same ablation model checkpoint:
+
+<CodeGroup>
+
+```bash SORT
+python3 tools/track_sort.py \
+  -f exps/example/mot/yolox_x_ablation.py \
+  -c pretrained/bytetrack_ablation.pth.tar \
+  -b 1 -d 1 --fp16 --fuse
+```
+
+```bash DeepSORT
+python3 tools/track_deepsort.py \
+  -f exps/example/mot/yolox_x_ablation.py \
+  -c pretrained/bytetrack_ablation.pth.tar \
+  -b 1 -d 1 --fp16 --fuse
+```
+
+```bash MOTDT
+python3 tools/track_motdt.py \
+  -f exps/example/mot/yolox_x_ablation.py \
+  -c pretrained/bytetrack_ablation.pth.tar \
+  -b 1 -d 1 --fp16 --fuse
+```
+
+</CodeGroup>
+
+All three use the same YOLOX detector backbone and differ only in their association algorithm, making them a direct comparison against ByteTrack's two-stage BYTE association.

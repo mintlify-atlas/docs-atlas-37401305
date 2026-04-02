@@ -1,0 +1,122 @@
+---
+title: "The BYTE Algorithm"
+description: "How ByteTrack recovers occluded objects by associating every detection box — including low-confidence ones."
+---
+
+## The core insight
+
+Most multi-object trackers associate tracklets only with high-confidence detections, discarding boxes below a score threshold. Those discarded detections often correspond to **real objects that are temporarily occluded or partially visible**. Throwing them away causes:
+
+- Fragmented trajectories when objects reappear
+- Unnecessary identity switches
+- Missing objects in dense crowds
+
+BYTE solves this with a **two-stage association strategy**: first match tracklets to high-score detections, then try to recover unmatched tracklets using the low-score detections that were previously thrown away.
+
+## Two-stage association
+
+<Steps>
+  <Step title="Predict current positions">
+    All existing tracklets — both actively tracked and recently lost — are advanced one step using the **Kalman filter**. This gives a predicted bounding box for each tracklet in the current frame.
+
+    ```python
+    strack_pool = joint_stracks(tracked_stracks, self.lost_stracks)
+    STrack.multi_predict(strack_pool)
+    ```
+  </Step>
+  <Step title="First association: high-score detections">
+    Detections with score above `track_thresh` (default **0.6** in `track.py`, **0.5** in `demo_track.py`) are matched to predicted tracklet positions using IoU distance and the Hungarian algorithm.
+
+    ```python
+    remain_inds = scores > self.args.track_thresh
+    dets = bboxes[remain_inds]
+    scores_keep = scores[remain_inds]
+
+    dists = matching.iou_distance(strack_pool, detections)
+    if not self.args.mot20:
+        dists = matching.fuse_score(dists, detections)
+    matches, u_track, u_detection = matching.linear_assignment(
+        dists, thresh=self.args.match_thresh
+    )
+    ```
+
+    Matched tracklets are updated. Unmatched tracklets move on to stage two.
+  </Step>
+  <Step title="Second association: low-score detections">
+    Detections with score between **0.1** and `track_thresh` form a second candidate pool. Unmatched tracklets from stage one are compared against these low-score boxes using IoU distance only (no score fusion — these boxes are inherently uncertain).
+
+    ```python
+    inds_low = scores > 0.1
+    inds_high = scores < self.args.track_thresh
+    inds_second = np.logical_and(inds_low, inds_high)
+    dets_second = bboxes[inds_second]
+
+    r_tracked_stracks = [strack_pool[i] for i in u_track
+                         if strack_pool[i].state == TrackState.Tracked]
+    dists = matching.iou_distance(r_tracked_stracks, detections_second)
+    matches, u_track, u_detection_second = matching.linear_assignment(
+        dists, thresh=0.5
+    )
+    ```
+
+    A tracklet that matches a low-score detection here was likely occluded — it gets updated rather than marked lost.
+  </Step>
+  <Step title="Handle unconfirmed tracks">
+    New tracks that appeared in only one frame (unconfirmed) are matched against remaining unmatched high-score detections at threshold **0.7**. Those that don't match are removed immediately to prevent spurious tracks.
+  </Step>
+  <Step title="Initialize new tracks">
+    High-score detections still unmatched after both stages with score above `det_thresh` (= `track_thresh + 0.1`) are initialized as new tracklets.
+  </Step>
+  <Step title="Age out lost tracks">
+    Tracklets that have been unmatched for more than `track_buffer` frames (scaled by frame rate) are permanently removed.
+
+    ```python
+    self.buffer_size = int(frame_rate / 30.0 * args.track_buffer)
+    self.max_time_lost = self.buffer_size
+    ```
+  </Step>
+</Steps>
+
+## Score thresholds
+
+| Threshold | Default (track.py) | Default (demo_track.py) | Purpose |
+|-----------|---------|---------|---------|
+| `track_thresh` | 0.6 | 0.5 | Minimum score for high-confidence detections (stage 1) |
+| Low threshold | 0.1 | 0.1 | Minimum score for low-confidence detections (stage 2) |
+| `det_thresh` | `track_thresh + 0.1` | `track_thresh + 0.1` | Minimum score to initialize a new track |
+| `match_thresh` | 0.9 | 0.8 | IoU threshold for stage-1 assignment |
+| Stage-2 IoU thresh | 0.5 (hardcoded) | 0.5 (hardcoded) | IoU threshold for stage-2 assignment |
+
+<Note>
+The `det_thresh` is deliberately higher than `track_thresh`. This prevents brand-new tracks from being created from low-confidence boxes — only well-established boxes can start a new identity.
+</Note>
+
+## Why low-score detections are useful
+
+A low-score detection box carries two pieces of information:
+
+1. **Spatial information**: The bounding box location is still a reasonable estimate of where an object is.
+2. **Negative information**: A background region wouldn't repeatedly produce detections in the same location across frames.
+
+By matching against the tracklet's Kalman-predicted position, BYTE can distinguish between:
+- A real object with temporary occlusion (high IoU with predicted position → match)
+- Background clutter (low IoU → discard)
+
+## Applying BYTE to other trackers
+
+BYTE is a **generic association method** — it can be plugged into any tracker that uses detection boxes. The tutorials directory includes integration guides for:
+
+<CardGroup cols={2}>
+  <Card title="FairMOT" icon="arrow-right-arrow-left" href="https://github.com/FoundationVision/ByteTrack/tree/main/tutorials/fairmot">
+    Joint detection and re-ID tracker
+  </Card>
+  <Card title="TransTrack" icon="arrow-right-arrow-left" href="https://github.com/FoundationVision/ByteTrack/tree/main/tutorials/transtrack">
+    Transformer-based tracker
+  </Card>
+  <Card title="CenterTrack" icon="arrow-right-arrow-left" href="https://github.com/FoundationVision/ByteTrack/tree/main/tutorials/centertrack">
+    Center-based detection and tracking
+  </Card>
+  <Card title="MOTR & others" icon="arrow-right-arrow-left" href="/guides/other-trackers">
+    MOTR, CSTrack, CTracker, JDE, QDTrack, TRADES
+  </Card>
+</CardGroup>

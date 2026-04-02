@@ -1,0 +1,62 @@
+---
+title: 'Deployment overview'
+description: 'Deploy ByteTrack to production using ONNX, TensorRT, ncnn, or NVIDIA DeepStream.'
+keywords: ['bytetrack', 'deployment', 'onnx', 'tensorrt', 'ncnn', 'deepstream', 'inference']
+---
+
+ByteTrack supports several inference backends for production use, from CPU-only environments to GPU-accelerated edge devices and large-scale video analytics pipelines.
+
+## General workflow
+
+Training a ByteTrack model produces a PyTorch checkpoint (`.pth.tar`). To deploy it, you export the checkpoint to ONNX and then convert that ONNX model to the target runtime format.
+
+```
+Train (PyTorch) → Export to ONNX → Convert to target format → Deploy
+```
+
+The ONNX export step is shared across all backends and is documented on the [ONNX page](/deployment/onnx).
+
+## Available backends
+
+<CardGroup cols={2}>
+  <Card title="ONNX / ONNXRuntime" icon="circle-nodes" href="/deployment/onnx">
+    Export to ONNX and run inference with ONNXRuntime in Python. Runs on CPU without NVIDIA hardware. Achieves ~16 FPS on a 96-core Intel Xeon CPU.
+  </Card>
+  <Card title="TensorRT (Python)" icon="bolt" href="/deployment/tensorrt">
+    Convert to a TensorRT engine with `tools/trt.py` and run with the Python demo script. Achieves ~130 FPS on GPU.
+  </Card>
+  <Card title="TensorRT (C++)" icon="bolt" href="/deployment/tensorrt">
+    Build the C++ TensorRT application for maximum throughput. Achieves ~200 FPS on GPU. Requires CUDA and TensorRT libraries.
+  </Card>
+  <Card title="ncnn (C++)" icon="microchip" href="/deployment/ncnn">
+    Build with Tencent's ncnn framework for mobile and embedded CPU deployment. No GPU required.
+  </Card>
+  <Card title="NVIDIA DeepStream" icon="video" href="/deployment/deepstream">
+    Integrate ByteTrack as a custom low-level tracker library in DeepStream 6 for high-throughput video analytics pipelines.
+  </Card>
+</CardGroup>
+
+## Choosing a backend
+
+| Backend | Hardware | Language | Approximate FPS |
+|---|---|---|---|
+| ONNXRuntime | CPU | Python | ~16 |
+| TensorRT Python | NVIDIA GPU | Python | ~130 |
+| TensorRT C++ | NVIDIA GPU | C++ | ~200 |
+| ncnn C++ | CPU (mobile/edge) | C++ | ~5 (96-core Xeon) |
+| DeepStream | NVIDIA GPU | C++ | pipeline-dependent |
+
+<Note>
+FPS figures are measured on specific hardware and will vary. See each backend's page for the exact benchmark configuration.
+</Note>
+
+## Prerequisites
+
+All deployment paths start from a trained ByteTrack checkpoint. If you don't have one yet, download a pretrained model from the [model zoo](https://github.com/ifzhang/ByteTrack#model-zoo) or train your own:
+
+```bash
+python3 tools/train.py \
+  -f exps/example/mot/yolox_s_mix_det.py \
+  -d 8 -b 48 --fp16 -o \
+  -c pretrained/yolox_s.pth
+```

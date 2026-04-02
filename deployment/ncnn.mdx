@@ -1,0 +1,150 @@
+---
+title: 'ncnn (C++)'
+description: 'Deploy ByteTrack on CPU using Tencent ncnn, a high-performance neural network inference framework for mobile and embedded devices.'
+keywords: ['bytetrack', 'ncnn', 'mobile', 'embedded', 'cpu', 'c++', 'edge']
+---
+
+[ncnn](https://github.com/Tencent/ncnn) is Tencent's neural network inference framework optimized for mobile and embedded CPUs. This deployment path has no NVIDIA GPU dependency and achieves approximately **5 FPS** on a 96-core Intel Xeon Platinum 8163 CPU.
+
+<Note>
+ncnn does not natively support the Focus module used in YOLOX. The conversion process requires a manual edit to the `.param` file to replace the Focus layer with ncnn's `YoloV5Focus` implementation. The C++ source already includes the corresponding runtime code.
+</Note>
+
+## Prerequisites
+
+<Steps>
+  <Step title="Build ncnn">
+    Clone ncnn and follow the [ncnn build tutorial](https://github.com/Tencent/ncnn/wiki/how-to-build) for your target device.
+
+    ```bash
+    git clone https://github.com/Tencent/ncnn.git
+    ```
+  </Step>
+  <Step title="Install Eigen 3.3.9">
+    Download eigen-3.3.9 and build it:
+
+    ```bash
+    unzip eigen-3.3.9.zip
+    cd eigen-3.3.9
+    mkdir build && cd build
+    cmake ..
+    sudo make install
+    ```
+  </Step>
+</Steps>
+
+## Export the model
+
+### 1. Export to ONNX
+
+Use the shared ONNX export script. This produces a `bytetrack_s.onnx` file in the ByteTrack root directory.
+
+```bash
+cd <ByteTrack_HOME>
+python3 tools/export_onnx.py \
+  -f exps/example/mot/yolox_s_mix_det.py \
+  -c pretrained/bytetrack_s_mot17.pth.tar
+```
+
+### 2. Convert ONNX to ncnn format
+
+Copy the ONNX file to the ncnn ONNX tools directory, then convert:
+
+```bash
+cp bytetrack_s.onnx ncnn/build/tools/onnx/
+cd ncnn/build/tools/onnx
+./onnx2ncnn bytetrack_s.onnx bytetrack_s.param bytetrack_s.bin
+```
+
+<Warning>
+You will see warnings like `Unsupported slice step!` from the Focus module. These are expected and handled by the `YoloV5Focus` layer you add in the next step.
+</Warning>
+
+## Edit the param file
+
+Because ncnn does not support the Focus module's slice operations, you must replace those layers in `bytetrack_s.param` with a single `YoloV5Focus` layer.
+
+**Before** (the exact layer names and numbers will differ):
+
+```
+235 268
+Input            images                   0 1 images
+Split            splitncnn_input0         1 4 images images_splitncnn_0 images_splitncnn_1 images_splitncnn_2 images_splitncnn_3
+Crop             Slice_4                  1 1 images_splitncnn_3 467 -23309=1,0 -23310=1,2147483647 -23311=1,1
+Crop             Slice_9                  1 1 467 472 -23309=1,0 -23310=1,2147483647 -23311=1,2
+Crop             Slice_14                 1 1 images_splitncnn_2 477 -23309=1,0 -23310=1,2147483647 -23311=1,1
+Crop             Slice_19                 1 1 477 482 -23309=1,1 -23310=1,2147483647 -23311=1,2
+Crop             Slice_24                 1 1 images_splitncnn_1 487 -23309=1,1 -23310=1,2147483647 -23311=1,1
+Crop             Slice_29                 1 1 487 492 -23309=1,0 -23310=1,2147483647 -23311=1,2
+Crop             Slice_34                 1 1 images_splitncnn_0 497 -23309=1,1 -23310=1,2147483647 -23311=1,1
+Crop             Slice_39                 1 1 497 502 -23309=1,1 -23310=1,2147483647 -23311=1,2
+Concat           Concat_40                4 1 472 492 482 502 503 0=0
+```
+
+**After:**
+
+1. Subtract 9 from the total layer count (first number on the first line). In this example, `235 - 9 = 226`.
+2. Remove the 10 lines from `Split` through `Concat`, noting the blob number from the `Concat` line (here: `503`).
+3. Insert a `YoloV5Focus` layer after `Input` using that blob number.
+
+```
+226 328
+Input            images                   0 1 images
+YoloV5Focus      focus                    1 1 images 503
+...
+```
+
+## Optimize the model
+
+Run `ncnnoptimize` to produce the final optimized param and bin files:
+
+```bash
+# Run from ncnn/build/tools/onnx
+../ncnnoptimize bytetrack_s.param bytetrack_s.bin bytetrack_s_op.param bytetrack_s_op.bin 65536
+```
+
+## Build ByteTrack
+
+<Steps>
+  <Step title="Copy source files into ncnn">
+    Copy the `src/`, `include/` folders, and `CMakeLists.txt` from `deploy/ncnn/cpp/` into `ncnn/examples/`:
+
+    ```bash
+    cp -r <ByteTrack_HOME>/deploy/ncnn/cpp/src ncnn/examples/
+    cp -r <ByteTrack_HOME>/deploy/ncnn/cpp/include ncnn/examples/
+    cp <ByteTrack_HOME>/deploy/ncnn/cpp/CMakeLists.txt ncnn/examples/
+    ```
+  </Step>
+  <Step title="Copy model and video files">
+    Copy the optimized model files and a test video into `ncnn/build/examples/`:
+
+    ```bash
+    cp bytetrack_s_op.param bytetrack_s_op.bin ncnn/build/examples/
+    cp <ByteTrack_HOME>/videos/palace.mp4 ncnn/build/examples/
+    ```
+  </Step>
+  <Step title="Build">
+    ```bash
+    cd ncnn/build/examples
+    cmake ..
+    make
+    ```
+  </Step>
+</Steps>
+
+## Run inference
+
+```bash
+cd ncnn/build/examples
+./bytetrack palace.mp4
+```
+
+### Tuning thread count
+
+Adjust `num_threads` in `src/bytetrack.cpp` to match your CPU core count:
+
+```cpp
+yolox.opt.num_threads = 20;
+```
+
+Higher thread counts improve throughput up to the number of physical cores. The benchmark of ~5 FPS used 20 threads on a 96-core machine; performance on a desktop CPU with fewer but faster cores will differ.
